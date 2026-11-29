@@ -4,20 +4,20 @@ USING OSL.APP
 
 CLASS KISS
 
-    PRIVATE Lines
-    PRIVATE Filename
-    PRIVATE Path
-    PRIVATE Row
-    PRIVATE Col
-    PRIVATE ScrollTop
-    PRIVATE Modified
-    PRIVATE Running
-    PRIVATE Status
-    PRIVATE Width
-    PRIVATE Height
-    PRIVATE VisibleRows
-    PRIVATE LineNumberWidth
-    PRIVATE TextWidth
+    PRIVATE VAR Lines
+    PRIVATE VAR Filename
+    PRIVATE VAR Path
+    PRIVATE VAR Row
+    PRIVATE VAR Col
+    PRIVATE VAR ScrollTop
+    PRIVATE VAR Modified
+    PRIVATE VAR Running
+    PRIVATE VAR Status
+    PRIVATE VAR Width
+    PRIVATE VAR Height
+    PRIVATE VAR VisibleRows
+    PRIVATE VAR LineNumberWidth
+    PRIVATE VAR TextWidth
 
     FUNCTION RUN(Args)
         Row = 0
@@ -192,7 +192,6 @@ CLASS KISS
         IF ScrollTop > COUNT(Lines) - VisibleRows THEN
             ScrollTop = MATH.MAX(0, COUNT(Lines) - VisibleRows)
         END
-    END
     END
 
     FUNCTION HANDLEKEY(Key)
