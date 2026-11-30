@@ -61,7 +61,7 @@ internal sealed class ExpressionEvaluator
             Lang.MemberAccessExpr ma => EvaluateMemberAccess(ma),
             Lang.IndexExpr ix => EvaluateIndex(ix),
             Lang.NewExpr ne => EvaluateNew(ne),
-            Lang.MeExpr => _ctx.CurrentFrame.This,
+            Lang.MeExpr => _ctx.CurrentFrame.ThisObject is { } thisObject ? Value.Object(thisObject) : Value.NullValue,
             Lang.BaseExpr => _ctx.CurrentFrame.Base,
             Lang.UnaryExpr u => EvaluateUnary(u),
             Lang.BinaryExpr b => EvaluateBinary(b),
@@ -85,17 +85,20 @@ internal sealed class ExpressionEvaluator
 
     private Value ResolveIdentifier(Lang.IdentifierExpr id)
     {
-        // Use the return-buffer getter (GetValue) rather than TryGetValue(out Value):
-        // freestanding NativeAOT ILC corrupts an out Value when the call
-        // immediately follows the indexer (get_Item). GetValue returns the Value
-        // through the caller's return buffer, which round-trips correctly.
-        Value local = _ctx.CurrentFrame.Locals.GetValue(id.Name, out bool localFound);
-        if (localFound)
-            return local;
+        var locals = _ctx.CurrentFrame.Locals;
+        if (locals.ContainsKey(id.Name))
+            return locals[id.Name];
 
-        Value global = TryResolveGlobal(id.Name, out bool globalFound);
-        if (globalFound)
-            return global;
+        var currentObject = _ctx.CurrentFrame.ThisObject;
+        if (currentObject != null)
+        {
+            var property = currentObject.GetFieldValue(id.Name, out bool propertyFound);
+            if (propertyFound)
+                return property;
+        }
+
+        if (_interpreter._globals.ContainsKey(id.Name))
+            return _interpreter._globals[id.Name];
 
         if (_functions.TryGetValue(id.Name, out var fn))
         {
@@ -111,24 +114,19 @@ internal sealed class ExpressionEvaluator
         return Value.NullValue;
     }
 
-    private Value TryResolveGlobal(string name, out bool found)
-    {
-        // Return-buffer getter (no out Value) to avoid the freestanding ILC
-        // out-parameter struct-copy defect.
-        return _interpreter._globals.GetValue(name, out found);
-    }
-
     private Value EvaluateCall(Lang.CallExpr expr)
     {
         var args = new ValueArray();
         var callArgs = expr.Args;
         for (int ai = 0; ai < CollectionIteration.Count(callArgs); ai++)
         {
-            args.Add(Evaluate(CollectionIteration.Get(callArgs, ai)));
+            var argument = Evaluate(CollectionIteration.Get(callArgs, ai));
+            args.AddComponents(argument._kind, argument._payload, argument._heapRef);
             if (_ctx.CurrentFlow != ControlFlow.Normal) return Value.NullValue;
         }
 
-        if (StandardLibrary.TryCall(expr.Name, args, expr.Location, _ctx, _math, _time, _random, _utf8, out var result))
+        var result = StandardLibrary.TryCall(expr.Name, args, expr.Location, _ctx, _math, _time, _random, _utf8, out var handled);
+        if (handled)
             return result;
 
         if (_extensions.TryGetValue(expr.Name, out var extFn))
@@ -137,33 +135,44 @@ internal sealed class ExpressionEvaluator
         if (_functions.TryGetValue(expr.Name, out var fn))
             return _interpreter.CallFunction(fn, args, expr.Location);
 
+        if (_ctx.CurrentFrame.ThisObject is { IsObjectInstance: true } thisObject)
+        {
+            var method = thisObject.FindMethod(expr.Name);
+            if (method != null)
+                return _interpreter.CallMethod(thisObject, method, args, expr.Location);
+        }
+
         _ctx.Throw($"Unknown function '{expr.Name}'", expr.Location);
         return Value.NullValue;
     }
 
     private Value EvaluateMethodCall(Lang.MethodCallExpr expr)
     {
-        var obj = Evaluate(expr.Object);
-        if (_ctx.CurrentFlow != ControlFlow.Normal) return Value.NullValue;
+        bool isNamespaceCall = TryGetNamespacePath(expr.Object, out string namespaceName);
+        Value obj = Value.NullValue;
+        if (!isNamespaceCall)
+        {
+            obj = Evaluate(expr.Object);
+            if (_ctx.CurrentFlow != ControlFlow.Normal) return Value.NullValue;
+        }
+
         var args = new ValueArray();
         var callArgs = expr.Args;
         for (int ai = 0; ai < CollectionIteration.Count(callArgs); ai++)
         {
-            args.Add(Evaluate(CollectionIteration.Get(callArgs, ai)));
+            var argument = Evaluate(CollectionIteration.Get(callArgs, ai));
+            args.AddComponents(argument._kind, argument._payload, argument._heapRef);
             if (_ctx.CurrentFlow != ControlFlow.Normal) return Value.NullValue;
         }
 
-        if (expr.Object is Lang.NamespaceExpr ns)
+        if (isNamespaceCall)
         {
-            if (StandardLibrary.TryCallNamespace(ns.NamespaceName, expr.MethodName, args, expr.Location, _ctx, _math, _time, _random, _utf8, out var result))
+            var result = StandardLibrary.TryCallNamespace(namespaceName, expr.MethodName, args, expr.Location, _ctx, _math, _time, _random, _utf8, out bool namespaceHandled);
+            if (namespaceHandled)
                 return result;
-        }
 
-        if (expr.Object is Lang.MemberAccessExpr ma && ma.Object is Lang.NamespaceExpr os && os.NamespaceName == "OSL")
-        {
-            var fullNs = "OSL." + ma.MemberName;
-            if (StandardLibrary.TryCallOslNamespace(fullNs, expr.MethodName, args, expr.Location, _ctx, _math, _time, _random, _utf8, out var result))
-                return result;
+            _ctx.Throw($"Method '{expr.MethodName}' not found in namespace '{namespaceName}'", expr.Location);
+            return Value.NullValue;
         }
 
         if (obj.Kind == ValueKind.Array)
@@ -176,18 +185,16 @@ internal sealed class ExpressionEvaluator
             return StringMethods.Call(obj.AsString, expr.MethodName, args, expr.Location, _ctx, _utf8);
         }
 
-        if (obj.Kind == ValueKind.Object && obj.AsObject is HeapClass cls)
+        if (obj.Kind == ValueKind.Object)
         {
-            if (StandardLibrary.TryCallNamespace(cls.Name, expr.MethodName, args, expr.Location, _ctx, _math, _time, _random, _utf8, out var result))
-                return result;
-        }
-
-        if (obj.Kind == ValueKind.Object && obj.AsObject is HeapObjectInstance instance)
-        {
-            var method = instance.ClassDefinition.FindMethod(expr.MethodName);
-            if (method != null)
+            var heapObj = obj.AsObject;
+            if (heapObj.IsObjectInstance)
             {
-                return _interpreter.CallMethod(instance, method, args, expr.Location);
+                var method = heapObj.FindMethod(expr.MethodName);
+                if (method != null)
+                {
+                    return _interpreter.CallMethod(heapObj, method, args, expr.Location);
+                }
             }
         }
 
@@ -195,11 +202,30 @@ internal sealed class ExpressionEvaluator
         return Value.NullValue;
     }
 
+    private static bool TryGetNamespacePath(Lang.Expr expr, out string namespaceName)
+    {
+        if (expr is Lang.NamespaceExpr ns)
+        {
+            namespaceName = ns.NamespaceName;
+            return true;
+        }
+
+        if (expr is Lang.MemberAccessExpr member && TryGetNamespacePath(member.Object, out var parentNamespace))
+        {
+            namespaceName = parentNamespace + "." + member.MemberName;
+            return true;
+        }
+
+        namespaceName = string.Empty;
+        return false;
+    }
+
     private Value EvaluateMemberAccess(Lang.MemberAccessExpr expr)
     {
         if (expr.Object is Lang.NamespaceExpr ns)
         {
-            if (StandardLibrary.TryCallNamespace(ns.NamespaceName, expr.MemberName, [], expr.Location, _ctx, _math, _time, _random, _utf8, out var result))
+            var result = StandardLibrary.TryCallNamespace(ns.NamespaceName, expr.MemberName, [], expr.Location, _ctx, _math, _time, _random, _utf8, out bool namespaceHandled);
+            if (namespaceHandled)
                 return result;
         }
 
@@ -224,21 +250,11 @@ internal sealed class ExpressionEvaluator
 
         var obj = Evaluate(expr.Object);
 
-        if (obj.Kind == ValueKind.Object && obj.AsObject is HeapObjectInstance instance)
+        if (obj.Kind == ValueKind.Object)
         {
-            int fieldIndex = -1;
-            var names = instance.ClassDefinition.FieldNames;
-            for (int i = 0; i < names.Length; i++)
-            {
-                if (names[i].Equals(expr.MemberName, StringComparison.OrdinalIgnoreCase))
-                {
-                    fieldIndex = i;
-                    break;
-                }
-            }
-
-            if (fieldIndex >= 0 && fieldIndex < instance.Fields.Length)
-                return instance.Fields[fieldIndex];
+            var fieldValue = obj.AsObject.GetFieldValue(expr.MemberName, out bool found);
+            if (found)
+                return fieldValue;
         }
 
         if (obj.Kind == ValueKind.KeyEvent)
@@ -326,7 +342,8 @@ internal sealed class ExpressionEvaluator
         var callArgs = expr.Args;
         for (int ai = 0; ai < CollectionIteration.Count(callArgs); ai++)
         {
-            args.Add(Evaluate(CollectionIteration.Get(callArgs, ai)));
+            var argument = Evaluate(CollectionIteration.Get(callArgs, ai));
+            args.AddComponents(argument._kind, argument._payload, argument._heapRef);
             if (_ctx.CurrentFlow != ControlFlow.Normal) return Value.NullValue;
         }
 
@@ -409,12 +426,13 @@ internal sealed class ExpressionEvaluator
         var target = expr.Operand;
         if (target is Lang.IdentifierExpr id)
         {
-            Value current = _ctx.CurrentFrame.Locals.GetValue(id.Name, out bool currentFound);
-            if (!currentFound)
+            var locals = _ctx.CurrentFrame.Locals;
+            if (!locals.ContainsKey(id.Name))
             {
                 _ctx.Throw($"Undefined variable '{id.Name}'", expr.Location);
                 return Value.NullValue;
             }
+            Value current = locals[id.Name];
 
             if (current.Kind != ValueKind.Number)
             {

@@ -26,6 +26,7 @@ public partial class Parser
             TokenType.Input => ParseInput(),
             TokenType.Clear => MakeStmt(new ClearStmt(Advance().Location)),
             TokenType.Base => ParseBaseCall(),
+            TokenType.Me => ParseMeLedStatement(),
             TokenType.Switch => ParseSwitch(),
             TokenType.Identifier => ParseIdentifierLedStatement(),
             TokenType.Math => ParseNamespaceLedStatement(TokenType.Math, "MATH"),
@@ -309,6 +310,20 @@ private PrintStmt ParsePrint()
         var start = Current.Location;
         var expr = ParsePostfix();
 
+        return ParsePostfixLedStatement(expr, start);
+    }
+
+    private Stmt ParseMeLedStatement()
+    {
+        var start = Current.Location;
+        Advance(); // ME
+        var expr = ParsePostfixStarting(new MeExpr(start));
+
+        return ParsePostfixLedStatement(expr, start);
+    }
+
+    private Stmt ParsePostfixLedStatement(Lang.Expr expr, SourceLocation start)
+    {
         if (Check(TokenType.Assign))
         {
             Advance();

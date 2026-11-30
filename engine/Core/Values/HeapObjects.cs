@@ -1,9 +1,12 @@
 using System.Collections.Generic;
-namespace Osb.Engine.Core.Values;
-
 using Osb.Engine.Core.Collections;
 using Osb.Engine.Core.Lang;
 using Osb.Engine.Core.Providers;
+#if DIAGNOSTICS
+using OsbKT;
+#endif
+
+namespace Osb.Engine.Core.Values;
 
 #region Heap Objects
 
@@ -14,6 +17,29 @@ public abstract class HeapObject
 {
     public bool Marked; // GC mark bit
     public abstract ValueKind Kind { get; }
+    public virtual bool IsObjectInstance => false;
+    public virtual string DisplayName => GetType().Name;
+    public virtual Lang.MethodDecl? FindMethod(string name) => null;
+    public virtual bool TryGetField(string name, out Value value)
+    {
+        value = GetFieldValue(name, out bool found);
+        return found;
+    }
+    public virtual Value GetFieldValue(string name, out bool found)
+    {
+        found = false;
+        return Value.NullValue;
+    }
+    public virtual bool TrySetField(string name, Value value) => false;
+    public virtual bool TrySetFieldComponents(string name, ValueKind kind, ulong payload, HeapObject? heapRef) => false;
+
+#if DIAGNOSTICS
+    protected static void DiagPrint(string s)
+    {
+        if (s == null || s.Length == 0) return;
+        Syscall.PrintString(s);
+    }
+#endif
 }
 
 /// <summary>
@@ -168,16 +194,45 @@ public sealed class HeapArray : HeapObject
 public sealed class HeapObjectInstance : HeapObject
 {
     public readonly HeapClass ClassDefinition;
-    public readonly Value[] Fields; // instance fields by index
+    public readonly ValueArray Fields; // instance fields by index; slots preserve Value tags in freestanding
 
     public string ClassName => ClassDefinition.Name;
 
     public override ValueKind Kind => ValueKind.Object;
+    public override bool IsObjectInstance => true;
+    public override string DisplayName => ClassName;
+    public override Lang.MethodDecl? FindMethod(string name) => ClassDefinition.FindMethod(name);
+
+    public override Value GetFieldValue(string name, out bool found)
+    {
+        if (ClassDefinition.TryFindField(name, out int index) && index < Fields.Count)
+        {
+            found = true;
+            return Fields.GetValue(index);
+        }
+        found = false;
+        return Value.NullValue;
+    }
+
+    public override bool TrySetField(string name, Value value)
+    {
+        return TrySetFieldComponents(name, value._kind, value._payload, value._heapRef);
+    }
+
+    public override bool TrySetFieldComponents(string name, ValueKind kind, ulong payload, HeapObject? heapRef)
+    {
+        if (!ClassDefinition.TryFindField(name, out int index) || index >= Fields.Count)
+            return false;
+        Fields.SetComponents(index, kind, payload, heapRef);
+        return true;
+    }
 
     public HeapObjectInstance(HeapClass classDef)
     {
         ClassDefinition = classDef;
-        Fields = new Value[classDef.FieldCount];
+        Fields = new ValueArray(classDef.FieldCount);
+        for (int i = 0; i < classDef.FieldCount; i++)
+            Fields.Add(Value.NullValue);
     }
 }
 
@@ -193,24 +248,56 @@ public sealed class HeapClass : HeapObject
     public readonly int FieldCount;
 
     public override ValueKind Kind => ValueKind.Object;
+    public override string DisplayName => Name;
 
     public HeapClass(string name, HeapClass? baseClass, string[] fieldNames, Lang.MethodDecl[] methods)
     {
+#if DIAGNOSTICS
+        DiagPrint("[DIAG] HeapClass.ctor: name=" + name + " baseClass=" + (baseClass?.Name ?? "null") + " fieldNames.Length=" + fieldNames.Length.ToString() + " methods.Length=" + methods.Length.ToString() + "\r\n");
+        for (int i = 0; i < methods.Length; i++)
+        {
+            var m = methods[i];
+            DiagPrint("[DIAG]   ctor Methods[" + i.ToString() + "]: " + (m?.Name ?? "NULL") + "\r\n");
+        }
+#endif
         Name = name;
         BaseClass = baseClass;
         FieldNames = fieldNames;
         Methods = methods;
         FieldCount = fieldNames.Length + (baseClass == null ? 0 : baseClass.FieldCount);
+#if DIAGNOSTICS
+        DiagPrint("[DIAG] HeapClass.ctor: done FieldCount=" + FieldCount.ToString() + "\r\n");
+#endif
     }
 
-    public Lang.MethodDecl? FindMethod(string name)
+    public override Lang.MethodDecl? FindMethod(string name)
     {
         for (int i = 0; i < Methods.Length; i++)
         {
-            if (Methods[i].Name.Equals(name, System.StringComparison.OrdinalIgnoreCase))
-                return Methods[i];
+            var m = Methods[i];
+            if (System.StringComparer.OrdinalIgnoreCase.Equals(m.Name, name))
+                return m;
         }
         return BaseClass == null ? null : BaseClass.FindMethod(name);
+    }
+
+    public bool TryFindField(string name, out int index)
+    {
+        if (BaseClass != null && BaseClass.TryFindField(name, out index))
+            return true;
+
+        int inheritedCount = BaseClass?.FieldCount ?? 0;
+        for (int i = 0; i < FieldNames.Length; i++)
+        {
+            if (System.StringComparer.OrdinalIgnoreCase.Equals(FieldNames[i], name))
+            {
+                index = inheritedCount + i;
+                return true;
+            }
+        }
+
+        index = -1;
+        return false;
     }
 }
 

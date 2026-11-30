@@ -26,7 +26,6 @@
 .section .data, "aw", @progbits
 .align 8
 gcstatic_block_keywords:   .zero 16
-gcstatic_block_parser:     .zero 16
 gcstatic_block_datetime_c: .zero 16
 gcstatic_block_math_c:     .zero 16
 gcstatic_block_empty_md:   .zero 16
@@ -40,17 +39,13 @@ osb_gcstatics_init:
     /* Anchor on __GCSTATICS_Keywords (simple symbol name). ILC lays the
      * __GCSTATICS_<Type> symbols out contiguously, 8 bytes apart, in
      * symbol-table order:
-     *   +0  Keywords, +8 Parser, +16 DateTimeNamespace___c,
-     *   +24 MathNamespace___c, +32 EmptyArray_1<MethodDecl>,
-     *   +40 EmptyArray_1<String>.
+     *   +0  Keywords, +8 DateTimeNamespace___c,
+     *   +16 MathNamespace___c, +24 EmptyArray_1<MethodDecl>,
+     *   +32 EmptyArray_1<String>.
      * Each entry is patched with the address of its own zeroed block so
      * P+8 lands in valid, null-initialized storage. */
     lea gcstatic_block_keywords(%rip), %rax
     lea __GCSTATICSOSLANG_Osb_Engine_Core_Lang_Keywords(%rip), %rcx
-    mov %rax, (%rcx)
-
-    lea gcstatic_block_parser(%rip), %rax
-    lea __GCSTATICSOSLANG_Osb_Engine_Core_Lang_Parser(%rip), %rcx
     mov %rax, (%rcx)
 
     lea gcstatic_block_datetime_c(%rip), %rax

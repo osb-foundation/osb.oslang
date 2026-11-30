@@ -19,6 +19,7 @@
     <UseAppHost>false</UseAppHost>
     <DefineConstants>$(DefineConstants);TARGET_64BIT;FREESTANDING</DefineConstants>
     <DefineConstants Condition="'$(EnableDiagnostics)' == 'true'">$(DefineConstants);DIAGNOSTICS</DefineConstants>
+    <DefineConstants Condition="'$(EnableTempTrace)' == 'true'">$(DefineConstants);TEMP_TRACE</DefineConstants>
     <AssemblyName>OSLANG</AssemblyName>
     <RootNamespace></RootNamespace>
   </PropertyGroup>

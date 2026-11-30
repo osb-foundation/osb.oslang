@@ -16,7 +16,7 @@ public sealed class ValueMap
 {
     private string[] _keys;
     private ulong[] _payloads;
-    private object[] _heapRefs;
+    private HeapObject?[] _heapRefs;
     // Kind tag bits (bit0=isBoolean, bit1=isNumber) for immediate types where
     // heapRef is null. ulong[]/int[] reads return 0 in freestanding NativeAOT,
     // so kind bits are stored in bool[] arrays which round-trip reliably.
@@ -38,7 +38,7 @@ public sealed class ValueMap
         int capacity = RoundUpToPowerOfTwo(System.Math.Max(8, initialCapacity));
         _keys = new string[capacity];
         _payloads = new ulong[capacity];
-        _heapRefs = new object[capacity];
+        _heapRefs = new HeapObject?[capacity];
         // Kind bits: only meaningful for immediate types (heapRef == null).
         _kindBit0 = new bool[capacity];
         _kindBit1 = new bool[capacity];
@@ -143,7 +143,7 @@ public sealed class ValueMap
         Insert(key, value._payload, value._heapRef, value._kind);
     }
 
-    public void InsertDirect(string key, ulong payload, object heapRef, ValueKind kind)
+    public void InsertDirect(string key, ulong payload, HeapObject? heapRef, ValueKind kind)
     {
         Insert(key, payload, heapRef, kind);
     }
@@ -198,7 +198,7 @@ public sealed class ValueMap
         return -1;
     }
 
-    private void Insert(string key, ulong payload, object heapRef, ValueKind kind)
+    private void Insert(string key, ulong payload, HeapObject? heapRef, ValueKind kind)
     {
         if ((_count + _deletedCount + 1) > _keys.Length * MaxLoadFactor)
         {
@@ -255,7 +255,7 @@ public sealed class ValueMap
     private Value MakeValue(int index)
     {
         ulong p = _payloads[index];
-        object h = _heapRefs[index];
+        HeapObject? h = _heapRefs[index];
 
         // Derive ValueKind: heap-based types from object type, immediate types
         // from stored kind tag bits (bool[] round-trips reliably in freestanding).
@@ -312,7 +312,7 @@ public sealed class ValueMap
 
         _keys = new string[newCapacity];
         _payloads = new ulong[newCapacity];
-        _heapRefs = new object[newCapacity];
+        _heapRefs = new HeapObject?[newCapacity];
         _kindBit0 = new bool[newCapacity];
         _kindBit1 = new bool[newCapacity];
         _kindTags = new byte[newCapacity];
@@ -326,7 +326,7 @@ public sealed class ValueMap
             if (oldOccupied[i] && !oldDeleted[i] && oldKeys[i] != null)
             {
                 // Re-derive kind from old heap ref / kind bits during rehash.
-                object h = oldHeapRefs[i];
+                HeapObject? h = oldHeapRefs[i];
                 ValueKind k;
                 if (h != null)
                 {

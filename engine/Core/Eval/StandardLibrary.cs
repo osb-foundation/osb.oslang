@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Osb.Engine.Core.Collections;
 using Osb.Engine.Core.Lang;
 using Osb.Engine.Core.Values;
 using Osb.Engine.Core.Heap;
@@ -13,109 +14,120 @@ namespace Osb.Engine.Core.Eval;
 /// </summary>
 public static class StandardLibrary
 {
-    public static bool TryCall(string name, IReadOnlyList<Value> args, SourceLocation location, ExecutionContext ctx,
-        IMathProvider math, ITimeProvider time, IRandomProvider random, IUtf8Provider utf8, out Value result)
+    // Return Value through the ABI return buffer; freestanding NativeAOT corrupts
+    // 24-byte Value copies passed through out parameters.
+    public static Value TryCall(string name, IReadOnlyList<Value> args, SourceLocation location, ExecutionContext ctx,
+        IMathProvider math, ITimeProvider time, IRandomProvider random, IUtf8Provider utf8, out bool handled)
     {
         var upper = name.ToUpperInvariant();
 
         // String functions
         if (upper == "STR")
         {
-            result = args.Count == 1 ? Value.String(ctx.Heap.AllocString(args[0].ToString())) : Value.NullValue;
-            return true;
+            handled = true;
+            return args.Count == 1 ? Value.String(ctx.Heap.AllocString(args[0].ToString())) : Value.NullValue;
         }
         if (upper == "NUMBER")
         {
             if (args.Count != 1 || args[0].Kind != ValueKind.Number)
             {
                 ctx.Throw("NUMBER expects a single numeric argument", location);
-                result = Value.NullValue;
-                return true;
+                handled = true;
+                return Value.NullValue;
             }
-            result = args[0];
-            return true;
+            handled = true;
+            return args[0];
         }
         if (upper == "BOOL")
         {
-            result = Value.Boolean(args.Count > 0 && Interpreter.IsTruthy(args[0]));
-            return true;
+            handled = true;
+            return Value.Boolean(args.Count > 0 && Interpreter.IsTruthy(args[0]));
         }
         if (upper == "COUNT")
         {
-            result = args.Count == 1 ? Count(args[0], location, ctx, utf8) : Value.Number(0);
-            return true;
+            int count = CollectionIteration.Count(args);
+            Value countResult;
+            if (count == 1)
+                countResult = Count(CollectionIteration.Get(args, 0), location, ctx, utf8);
+            else
+                countResult = Value.Number(0);
+            handled = true;
+            return countResult;
         }
         if (upper == "TYPEOF")
         {
-            result = args.Count == 1 ? Value.String(ctx.Heap.AllocString(args[0].Kind.ToString())) : Value.NullValue;
-            return true;
+            handled = true;
+            return args.Count == 1 ? Value.String(ctx.Heap.AllocString(args[0].Kind.ToString())) : Value.NullValue;
         }
         if (upper == "LEFT")
         {
-            result = StringOp(args, (s, n) => Value.String(ctx.Heap.AllocString(s.SubstringByCodePoints(0, (int)n).ToString())), location, ctx, utf8);
-            return true;
+            handled = true;
+            return StringOp(args, (s, n) => Value.String(ctx.Heap.AllocString(s.SubstringByCodePoints(0, (int)n).ToString())), location, ctx, utf8);
         }
         if (upper == "RIGHT")
         {
-            result = StringOp(args, (s, n) => Value.String(ctx.Heap.AllocString(s.SubstringByCodePoints(s.CodePointCount - (int)n, (int)n).ToString())), location, ctx, utf8);
-            return true;
+            handled = true;
+            return StringOp(args, (s, n) => Value.String(ctx.Heap.AllocString(s.SubstringByCodePoints(s.CodePointCount - (int)n, (int)n).ToString())), location, ctx, utf8);
         }
         if (upper == "TOUPPER") // SQ-002: ASCII-only
         {
-            result = StringOp(args, s => Value.String(ctx.Heap.AllocString(AsciiToUpper(s, utf8))), location, ctx, utf8);
-            return true;
+            handled = true;
+            return StringOp(args, s => Value.String(ctx.Heap.AllocString(AsciiToUpper(s, utf8))), location, ctx, utf8);
         }
         if (upper == "TOLOWER") // SQ-002: ASCII-only
         {
-            result = StringOp(args, s => Value.String(ctx.Heap.AllocString(AsciiToLower(s, utf8))), location, ctx, utf8);
-            return true;
+            handled = true;
+            return StringOp(args, s => Value.String(ctx.Heap.AllocString(AsciiToLower(s, utf8))), location, ctx, utf8);
         }
         if (upper == "TRIM")
         {
-            result = StringOp(args, s => Value.String(ctx.Heap.AllocString(s.ToString().Trim())), location, ctx, utf8);
-            return true;
+            handled = true;
+            return StringOp(args, s => Value.String(ctx.Heap.AllocString(s.ToString().Trim())), location, ctx, utf8);
         }
         if (upper == "PWD")
         {
-            result = Value.String(ctx.Heap.AllocString(ctx.Host.GetCwd() ?? ""));
-            return true;
+            handled = true;
+            return Value.String(ctx.Heap.AllocString(ctx.Host.GetCwd() ?? ""));
         }
 
-        result = Value.NullValue;
-        return false;
+        handled = false;
+        return Value.NullValue;
     }
 
-    public static bool TryCallNamespace(string ns, string method, IReadOnlyList<Value> args, SourceLocation location, ExecutionContext ctx,
-        IMathProvider math, ITimeProvider time, IRandomProvider random, IUtf8Provider utf8, out Value result)
+    public static Value TryCallNamespace(string ns, string method, IReadOnlyList<Value> args, SourceLocation location, ExecutionContext ctx,
+        IMathProvider math, ITimeProvider time, IRandomProvider random, IUtf8Provider utf8, out bool handled)
     {
         var upperNs = ns.ToUpperInvariant();
         var upperMethod = method.ToUpperInvariant();
 
         if (upperNs == "MATH")
         {
-            return MathNamespace.Call(upperMethod, args, location, ctx, math, time, random, utf8, out result);
+            return MathNamespace.Call(upperMethod, args, location, ctx, math, time, random, utf8, out handled);
         }
         if (upperNs == "DATE" || upperNs == "TIME")
         {
-            return DateTimeNamespace.Call(upperNs, upperMethod, args, location, ctx, math, time, random, utf8, out result);
+            handled = DateTimeNamespace.Call(upperNs, upperMethod, args, location, ctx, math, time, random, utf8, out var result);
+            return result;
         }
         if (upperNs == "OSL.CONSOLE")
         {
-            return OsbConsoleNamespace.Call(upperMethod, args, location, ctx, out result);
+            var result = OsbConsoleNamespace.Call(upperMethod, args, location, ctx, out handled);
+            return result;
         }
         if (upperNs == "OSL.FILE")
         {
-            return OsbFileNamespace.Call(upperMethod, args, location, ctx, out result);
+            handled = OsbFileNamespace.Call(upperMethod, args, location, ctx, out var result);
+            return result;
         }
 
-        result = Value.NullValue;
-        return false;
+        handled = false;
+        return Value.NullValue;
     }
 
-    public static bool TryCallOslNamespace(string fullNs, string method, IReadOnlyList<Value> args, SourceLocation location, ExecutionContext ctx,
-        IMathProvider math, ITimeProvider time, IRandomProvider random, IUtf8Provider utf8, out Value result)
+    public static Value TryCallOslNamespace(string fullNs, string method, IReadOnlyList<Value> args, SourceLocation location, ExecutionContext ctx,
+        IMathProvider math, ITimeProvider time, IRandomProvider random, IUtf8Provider utf8, out bool handled)
     {
-        return TryCallNamespace(fullNs, method, args, location, ctx, math, time, random, utf8, out result);
+        return TryCallNamespace(fullNs, method, args, location, ctx, math, time, random, utf8, out handled);
     }
 
     private static Value Count(Value value, SourceLocation location, ExecutionContext ctx, IUtf8Provider utf8)

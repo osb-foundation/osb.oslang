@@ -299,12 +299,9 @@ public partial class Parser
         return args;
     }
 
-    private static readonly TokenTypeSet BuiltinCallKeywords = new(
-        TokenType.Sqrt, TokenType.Pow, TokenType.Floor, TokenType.Ceil,
-        TokenType.Str, TokenType.Number, TokenType.Bool, TokenType.Count, TokenType.TypeOf
-    );
-
-    private bool IsBuiltinCallKeyword(TokenType type) => BuiltinCallKeywords.Contains(type);
+    private static bool IsBuiltinCallKeyword(TokenType type) => type is
+        TokenType.Sqrt or TokenType.Pow or TokenType.Floor or TokenType.Ceil or
+        TokenType.Str or TokenType.Number or TokenType.Bool or TokenType.Count or TokenType.TypeOf;
 
     private Expr ParseBuiltinCall(Token tok)
     {

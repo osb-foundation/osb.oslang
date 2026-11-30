@@ -51,7 +51,10 @@ public sealed class NodeList<T> : IReadOnlyList<T>
     public T[] ToArray()
     {
         var result = new T[_count];
-        Array.Copy(_items, result, _count);
+        for (int i = 0; i < _count; i++)
+        {
+            result[i] = _items[i];
+        }
         return result;
     }
 

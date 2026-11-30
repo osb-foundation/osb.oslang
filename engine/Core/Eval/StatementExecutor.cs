@@ -142,7 +142,8 @@ internal sealed class StatementExecutor
     private void ExecuteIf(Lang.IfStmt stmt)
     {
         var cond = _interpreter.Evaluate(stmt.Condition);
-        if (Interpreter.IsTruthy(cond))
+        bool truthy = Interpreter.IsTruthy(cond);
+        if (truthy)
         {
             var thenBody = stmt.ThenBody;
             for (int ti = 0; ti < CollectionIteration.Count(thenBody); ti++)

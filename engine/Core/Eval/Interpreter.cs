@@ -5,6 +5,9 @@ using Osb.Engine.Core.Values;
 using Osb.Engine.Core.Heap;
 using Osb.Engine.Core.Providers;
 using Osb.Engine.Core.Host;
+#if DIAGNOSTICS
+using OsbKT;
+#endif
 
 namespace Osb.Engine.Core.Eval;
 
@@ -34,6 +37,39 @@ public sealed class Interpreter
     internal readonly StringMap<int> _enumTypeIndices = new(8, StringComparer.OrdinalIgnoreCase);
     internal readonly StringList _enumNames = new();
 
+    /// <summary>
+    /// Roots the currently executing program's AST for the lifetime of the
+    /// interpreter. HeapClass.Methods references MethodDecl objects from the
+    /// AST; without this keep-alive, the NativeAOT GC may collect them after
+    /// Execute's registration loop if the JIT marks the Program parameter as
+    /// dead, leaving null entries in HeapClass.Methods and causing page faults
+    /// on class instantiation in freestanding builds.
+    /// </summary>
+    private Lang.Program? _program;
+
+#if DIAGNOSTICS
+    private static void DiagPrint(string s)
+    {
+        if (s == null || s.Length == 0) return;
+        Syscall.PrintString(s);
+    }
+
+    private static string ToHex(ulong val)
+    {
+        char[] chars = new char[16];
+        int pos = 15;
+        if (val == 0) return "0x0";
+        while (val > 0 && pos >= 0)
+        {
+            int digit = (int)(val & 0xF);
+            chars[pos] = (char)(digit < 10 ? '0' + digit : 'A' + digit - 10);
+            val >>= 4;
+            pos--;
+        }
+        return "0x" + new string(chars, pos + 1, 15 - pos);
+    }
+#endif
+
     public Interpreter(EngineHeap heap, IHostApi host, IMathProvider math, ITimeProvider time, IRandomProvider random, IUtf8Provider utf8)
     {
         _ctx = new ExecutionContext(heap, host);
@@ -46,8 +82,66 @@ public sealed class Interpreter
         _expressions = new ExpressionEvaluator(this);
     }
 
-    public void RegisterFunction(Lang.FunctionDecl fn) => _functions[fn.Name] = fn;
-    public void RegisterClass(HeapClass cls) => _classes[cls.Name] = cls;
+    public void RegisterFunction(Lang.FunctionDecl fn)
+    {
+#if DIAGNOSTICS
+        DiagPrint("[DIAG] RegisterFunction: " + fn.Name + "\r\n");
+#endif
+        _functions[fn.Name] = fn;
+    }
+
+    public void RegisterClass(HeapClass cls)
+    {
+#if DIAGNOSTICS
+        GCHandle clsHandle = GCHandle.Alloc(cls);
+        try
+        {
+            DiagPrint("[DIAG] RegisterClass: " + cls.Name + " cls=" + ToHex((ulong)GCHandle.ToIntPtr(clsHandle)) + " Methods.Length=" + cls.Methods.Length.ToString() + "\r\n");
+        }
+        finally
+        {
+            clsHandle.Free();
+        }
+        for (int i = 0; i < cls.Methods.Length; i++)
+        {
+            var m = cls.Methods[i];
+            if (m != null)
+            {
+                GCHandle mHandle = GCHandle.Alloc(m);
+                try
+                {
+                    DiagPrint("[DIAG]   Methods[" + i.ToString() + "]: " + m.Name + " addr=" + ToHex((ulong)GCHandle.ToIntPtr(mHandle)) + "\r\n");
+                }
+                finally
+                {
+                    mHandle.Free();
+                }
+            }
+            else
+            {
+                DiagPrint("[DIAG]   Methods[" + i.ToString() + "]: NULL\r\n");
+            }
+        }
+#endif
+        _classes[cls.Name] = cls;
+#if DIAGNOSTICS
+        // Verify after insertion
+        if (_classes.TryGetValue(cls.Name, out var retrieved))
+        {
+            DiagPrint("[DIAG] RegisterClass: retrieved " + retrieved.Name + " Methods.Length=" + retrieved.Methods.Length.ToString() + "\r\n");
+            for (int i = 0; i < retrieved.Methods.Length; i++)
+            {
+                var m = retrieved.Methods[i];
+                DiagPrint("[DIAG]   Retrieved Methods[" + i.ToString() + "]: " + (m?.Name ?? "NULL") + "\r\n");
+            }
+        }
+        else
+        {
+            DiagPrint("[DIAG] RegisterClass: FAILED to retrieve " + cls.Name + "\r\n");
+        }
+#endif
+    }
+
     public void RegisterEnum(Lang.EnumDecl en) => _enums[en.Name] = en;
     public void RegisterUsing(Lang.UsingDecl u) => _usings.Add(u);
     public void RegisterExtension(string name, NativeFunction fn) => _extensions[name] = fn;
@@ -58,15 +152,21 @@ public sealed class Interpreter
     /// </summary>
     public Value Execute(Lang.Program program)
     {
+#if DIAGNOSTICS
+        DiagPrint("[DIAG] Execute: start\r\n");
+#endif
+        // Root the program AST for the lifetime of this Interpreter so that
+        // MethodDecl objects referenced by HeapClass.Methods are not collected
+        // by the NativeAOT GC after registration completes.
+        _program = program;
+
         // Freestanding-safe indexed iteration over the program collections.
-        // The parser backs these with NodeList<T>; in the freestanding runtime
-        // interface dispatch on IReadOnlyList<T> returns 0/empty, so a foreach
-        // or interface-Count loop would silently register nothing (MAIN never
-        // inserted -> lookup fails). CollectionIteration uses the concrete
-        // NodeList<T> Count/indexer when available.
         var functions = program.Functions;
         for (int i = 0; i < CollectionIteration.Count(functions); i++) RegisterFunction(CollectionIteration.Get(functions, i));
         var classes = program.Classes;
+#if DIAGNOSTICS
+        DiagPrint("[DIAG] Execute: registering " + CollectionIteration.Count(classes).ToString() + " classes\r\n");
+#endif
         for (int i = 0; i < CollectionIteration.Count(classes); i++) RegisterClass(CreateHeapClass(CollectionIteration.Get(classes, i)));
         var enums = program.Enums;
         for (int i = 0; i < CollectionIteration.Count(enums); i++) RegisterEnum(CollectionIteration.Get(enums, i));
@@ -104,18 +204,32 @@ public sealed class Interpreter
             return Value.NullValue;
         }
 
+#if DIAGNOSTICS
+        DiagPrint("[DIAG] Execute: classes registered, calling MAIN\r\n");
+#endif
+
+        // Reference _program to keep it alive as a GC root for the duration of
+        // interpretation (see field documentation).
+        if (_program == null) throw new InvalidOperationException("program root is null");
+
+#if DIAGNOSTICS
+        DiagPrint("[DIAG] Execute: calling MAIN\r\n");
+#endif
         return CallFunction(mainFn, [], SourceLocation.Unknown);
     }
 
     private HeapClass CreateHeapClass(Lang.ClassDecl decl)
     {
+#if DIAGNOSTICS
+        DiagPrint("[DIAG] CreateHeapClass: " + decl.Name + " members=" + CollectionIteration.Count(decl.Members).ToString() + "\r\n");
+#endif
         var baseClasses = decl.BaseClasses;
         var members = decl.Members;
         var baseClass = CollectionIteration.Count(baseClasses) > 0 && _classes.TryGetValue(CollectionIteration.Get(baseClasses, 0), out var baseCls)
             ? baseCls : null;
 
-        var fieldNames = new List<string>();
-        var methods = new List<Lang.MethodDecl>();
+        var fieldNames = new NodeList<string>();
+        var methods = new NodeList<Lang.MethodDecl>();
 
         for (int mi = 0; mi < CollectionIteration.Count(members); mi++)
         {
@@ -124,23 +238,101 @@ public sealed class Interpreter
             {
                 case Lang.PropertyDecl prop:
                     fieldNames.Add(prop.Name);
+#if DIAGNOSTICS
+                    DiagPrint("[DIAG]   Field: " + prop.Name + "\r\n");
+#endif
                     break;
                 case Lang.MethodDecl method:
                     methods.Add(method);
+#if DIAGNOSTICS
+                    GCHandle mHandle = GCHandle.Alloc(method);
+                    try
+                    {
+                        DiagPrint("[DIAG]   Method: " + method.Name + " addr=" + ToHex((ulong)GCHandle.ToIntPtr(mHandle)) + "\r\n");
+                    }
+                    finally
+                    {
+                        mHandle.Free();
+                    }
+#endif
                     break;
                 case Lang.ConstructorDecl ctor:
-                    methods.Add(new Lang.MethodDecl(
+                    var ctorMethod = new Lang.MethodDecl(
                         ctor.Visibility,
                         "CONSTRUCTOR",
                         ctor.Parameters,
                         ctor.Body,
                         ctor.Location
-                    ));
+                    );
+                    methods.Add(ctorMethod);
+#if DIAGNOSTICS
+                    GCHandle ctorHandle = GCHandle.Alloc(ctorMethod);
+                    try
+                    {
+                        DiagPrint("[DIAG]   Constructor->Method: CONSTRUCTOR addr=" + ToHex((ulong)GCHandle.ToIntPtr(ctorHandle)) + "\r\n");
+                    }
+                    finally
+                    {
+                        ctorHandle.Free();
+                    }
+#endif
                     break;
             }
         }
 
-        var heapClass = _ctx.Heap.AllocClass(decl.Name, baseClass, fieldNames.ToArray(), methods.ToArray());
+#if DIAGNOSTICS
+        DiagPrint("[DIAG] CreateHeapClass: before ToArray fieldCount=" + fieldNames.Count.ToString() + " methodCount=" + methods.Count.ToString() + "\r\n");
+        for (int i = 0; i < methods.Count; i++)
+        {
+            var m = methods[i];
+            GCHandle mHandle = GCHandle.Alloc(m);
+            try
+            {
+                DiagPrint("[DIAG]   List[" + i.ToString() + "]: " + m.Name + " addr=" + ToHex((ulong)GCHandle.ToIntPtr(mHandle)) + "\r\n");
+            }
+            finally
+            {
+                mHandle.Free();
+            }
+        }
+#endif
+
+        var fieldNamesArray = fieldNames.ToArray();
+        var methodsArray = methods.ToArray();
+
+#if DIAGNOSTICS
+        DiagPrint("[DIAG] CreateHeapClass: after ToArray fieldNames.Length=" + fieldNamesArray.Length.ToString() + " methods.Length=" + methodsArray.Length.ToString() + "\r\n");
+        for (int i = 0; i < methodsArray.Length; i++)
+        {
+            var m = methodsArray[i];
+            if (m != null)
+            {
+                GCHandle mHandle = GCHandle.Alloc(m);
+                try
+                {
+                    DiagPrint("[DIAG]   Array[" + i.ToString() + "]: " + m.Name + " addr=" + ToHex((ulong)GCHandle.ToIntPtr(mHandle)) + "\r\n");
+                }
+                finally
+                {
+                    mHandle.Free();
+                }
+            }
+            else
+            {
+                DiagPrint("[DIAG]   Array[" + i.ToString() + "]: NULL\r\n");
+            }
+        }
+#endif
+
+        var heapClass = _ctx.Heap.AllocClass(decl.Name, baseClass, fieldNamesArray, methodsArray);
+#if DIAGNOSTICS
+        DiagPrint("[DIAG] CreateHeapClass: returned heapClass=" + heapClass.Name + " Methods.Length=" + heapClass.Methods.Length.ToString() + "\r\n");
+        for (int i = 0; i < heapClass.Methods.Length; i++)
+        {
+            var m = heapClass.Methods[i];
+            DiagPrint("[DIAG]   HeapClass.Methods[" + i.ToString() + "]: " + (m?.Name ?? "NULL") + "\r\n");
+        }
+#endif
         return heapClass;
     }
 
@@ -183,8 +375,11 @@ public sealed class Interpreter
         return retVal;
     }
 
-    internal Value CallMethod(HeapObjectInstance instance, Lang.MethodDecl method, IReadOnlyList<Value> args, SourceLocation location)
+    internal Value CallMethod(HeapObject instance, Lang.MethodDecl method, IReadOnlyList<Value> args, SourceLocation location)
     {
+#if DIAGNOSTICS
+        DiagPrint("[DIAG] CallMethod: " + method.Name + " instance=" + instance.ToString() + "\r\n");
+#endif
         var parameters = method.Parameters;
         var body = method.Body;
         int argCount = CollectionIteration.Count(args);
@@ -197,7 +392,7 @@ public sealed class Interpreter
 
         var fn = new Lang.FunctionDecl(method.Name, method.Parameters, method.Body, location);
 
-        var frame = new Frame(fn, Value.Object(instance), Value.NullValue);
+        var frame = new Frame(fn, instance);
         for (int i = 0; i < paramCount; i++)
         {
             frame.Locals[CollectionIteration.Get(parameters, i).Name] = CollectionIteration.Get(args, i);
@@ -250,7 +445,14 @@ public sealed class Interpreter
         switch (target)
         {
             case Lang.VariableTarget vt:
-                _ctx.CurrentFrame.Locals[vt.Name] = value;
+                if (_ctx.CurrentFrame.Locals.ContainsKey(vt.Name))
+                {
+                    _ctx.CurrentFrame.Locals[vt.Name] = value;
+                }
+                else if (!TrySetCurrentProperty(vt.Name, value))
+                {
+                    _ctx.CurrentFrame.Locals[vt.Name] = value;
+                }
                 break;
             case Lang.IndexTarget it:
                 var arr = Evaluate(it.Array);
@@ -264,23 +466,29 @@ public sealed class Interpreter
                 break;
             case Lang.MemberTarget mt:
                 var obj = Evaluate(mt.Object);
-                if (obj.Kind == ValueKind.Object && obj.AsObject is HeapObjectInstance instance)
-                {
-                    int fieldIndex = -1;
-                    var names = instance.ClassDefinition.FieldNames;
-                    for (int i = 0; i < names.Length; i++)
-                    {
-                        if (names[i].Equals(mt.MemberName, System.StringComparison.OrdinalIgnoreCase))
-                        {
-                            fieldIndex = i;
-                            break;
-                        }
-                    }
-                    if (fieldIndex >= 0 && fieldIndex < instance.Fields.Length)
-                        instance.Fields[fieldIndex] = value;
-                }
+                if (obj.Kind == ValueKind.Object)
+                    obj.AsObject.TrySetFieldComponents(mt.MemberName, value._kind, value._payload, value._heapRef);
                 break;
         }
+    }
+
+    internal bool TryGetCurrentProperty(string name, out Value value)
+    {
+        var current = _ctx.CurrentFrame.ThisObject;
+        if (current != null)
+        {
+            value = current.GetFieldValue(name, out bool found);
+            if (found) return true;
+        }
+
+        value = Value.NullValue;
+        return false;
+    }
+
+    private bool TrySetCurrentProperty(string name, Value value)
+    {
+        var current = _ctx.CurrentFrame.ThisObject;
+        return current != null && current.TrySetFieldComponents(name, value._kind, value._payload, value._heapRef);
     }
 
     public static bool IsTruthy(Value value) => ValueUtilities.IsTruthy(value);
