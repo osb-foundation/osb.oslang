@@ -12,40 +12,77 @@ namespace Osb.Engine.Core.Collections;
 /// </summary>
 public sealed class ValueArray : IReadOnlyList<Value>
 {
-    private Value[] _items;
+    // Wrap Value structs in reference objects. Freestanding NativeAOT can
+    // misread struct elements in managed arrays; reference slots preserve the
+    // complete Value tag and payload across argument-list storage.
+    private sealed class Slot
+    {
+        public readonly ValueKind Kind;
+        public readonly ulong Payload;
+        public readonly HeapObject? HeapRef;
+
+        public Slot(ValueKind kind, ulong payload, HeapObject? heapRef)
+        {
+            Kind = kind;
+            Payload = payload;
+            HeapRef = heapRef;
+        }
+
+        public Value ToValue() => Value.Make(Kind, Payload, HeapRef);
+    }
+
+    private Slot?[] _items;
     private int _count;
 
     public ValueArray(int initialCapacity = 4)
     {
-        _items = new Value[initialCapacity];
+        _items = new Slot?[initialCapacity];
         _count = 0;
     }
 
     public int Count => _count;
+    public Value GetValue(int index)
+    {
+        if ((uint)index >= (uint)_count) throw new IndexOutOfRangeException();
+        return _items[index]!.ToValue();
+    }
+
     public Value this[int index]
     {
         get
         {
             if ((uint)index >= (uint)_count) throw new IndexOutOfRangeException();
-            return _items[index];
+            return _items[index]!.ToValue();
         }
         set
         {
-            if ((uint)index >= (uint)_count) throw new IndexOutOfRangeException();
-            _items[index] = value;
+            SetComponents(index, value._kind, value._payload, value._heapRef);
         }
+    }
+
+    public void SetComponents(int index, ValueKind kind, ulong payload, HeapObject? heapRef)
+    {
+        if ((uint)index >= (uint)_count) throw new IndexOutOfRangeException();
+        _items[index] = new Slot(kind, payload, heapRef);
     }
 
     public void Add(Value item)
     {
         if (_count == _items.Length) Grow();
-        _items[_count++] = item;
+        _items[_count++] = new Slot(item._kind, item._payload, item._heapRef);
+    }
+
+    public void AddComponents(ValueKind kind, ulong payload, HeapObject? heapRef)
+    {
+        if (_count == _items.Length) Grow();
+        _items[_count++] = new Slot(kind, payload, heapRef);
     }
 
     public void AddRange(ValueArray other)
     {
         EnsureCapacity(_count + other._count);
-        System.Array.Copy(other._items, 0, _items, _count, other._count);
+        for (int i = 0; i < other._count; i++)
+            _items[_count + i] = new Slot(other._items[i]!.Kind, other._items[i]!.Payload, other._items[i]!.HeapRef);
         _count += other._count;
     }
 
@@ -61,14 +98,14 @@ public sealed class ValueArray : IReadOnlyList<Value>
         _count--;
         if (index < _count)
             System.Array.Copy(_items, index + 1, _items, index, _count - index);
-        _items[_count] = default;
+        _items[_count] = null;
         return true;
     }
 
     public int IndexOf(Value item)
     {
         for (int i = 0; i < _count; i++)
-            if (ValueUtilities.ValuesEqual(_items[i], item))
+            if (ValueUtilities.ValuesEqual(_items[i]!.ToValue(), item))
                 return i;
         return -1;
     }
@@ -78,7 +115,8 @@ public sealed class ValueArray : IReadOnlyList<Value>
     public Value[] ToArray()
     {
         var result = new Value[_count];
-        System.Array.Copy(_items, result, _count);
+        for (int i = 0; i < _count; i++)
+            result[i] = _items[i]!.ToValue();
         return result;
     }
 
@@ -95,7 +133,7 @@ public sealed class ValueArray : IReadOnlyList<Value>
 
     private void GrowTo(int capacity)
     {
-        var newItems = new Value[capacity];
+        var newItems = new Slot?[capacity];
         System.Array.Copy(_items, newItems, _count);
         _items = newItems;
     }
@@ -108,7 +146,7 @@ public sealed class ValueArray : IReadOnlyList<Value>
         public Enumerator(ValueArray array) { _array = array; _index = 0; }
 
         public bool MoveNext() => _index < _array._count;
-        public Value Current => _array._items[_index];
+        public Value Current => _array._items[_index]!.ToValue();
         object IEnumerator.Current => Current;
         public void Reset() => _index = 0;
         public void Dispose() { }

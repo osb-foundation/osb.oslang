@@ -1,0 +1,9 @@
+CLASS TEST
+    FUNCTION RUN()
+    END
+END
+
+FUNCTION MAIN()
+    VAR T
+    T = NEW TEST()
+END

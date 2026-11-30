@@ -47,12 +47,7 @@ internal static class ValueUtilities
         ValueKind.Number => value.ToString(),
         ValueKind.Boolean => value.AsBoolean ? "TRUE" : "FALSE",
         ValueKind.Array => $"ARRAY[{value.AsArray.Length}]",
-        ValueKind.Object => value.AsObject switch
-        {
-            HeapObjectInstance inst => inst.ClassName,
-            HeapClass cls => cls.Name,
-            _ => value.AsObject == null ? "NULL" : value.AsObject.GetType().Name ?? "NULL",
-        },
+        ValueKind.Object => value.AsObject == null ? "NULL" : value.AsObject.DisplayName,
         ValueKind.Enum => FormatEnum(interpreter, value),
         ValueKind.EnumSet => $"ENUMSET[{value.AsEnumSet.Count}]",
         _ => value.ToString(),

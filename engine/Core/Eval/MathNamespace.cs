@@ -11,10 +11,10 @@ namespace Osb.Engine.Core.Eval;
 /// </summary>
 public static class MathNamespace
 {
-    public static bool Call(string method, IReadOnlyList<Value> args, SourceLocation location, ExecutionContext ctx,
-        IMathProvider math, ITimeProvider time, IRandomProvider random, IUtf8Provider utf8, out Value result)
+    public static Value Call(string method, IReadOnlyList<Value> args, SourceLocation location, ExecutionContext ctx,
+        IMathProvider math, ITimeProvider time, IRandomProvider random, IUtf8Provider utf8, out bool handled)
     {
-        result = method switch
+        var result = method switch
         {
             "PI" => Value.Number(math.PI),
             "E" => Value.Number(math.E),
@@ -42,32 +42,53 @@ public static class MathNamespace
             "RANDOM" => Random(args, ctx, random),
             _ => Value.NullValue,
         };
-        return result.Kind != ValueKind.Null;
+        handled = result.Kind != ValueKind.Null;
+        return result;
     }
 
     private static Value OneArg(IReadOnlyList<Value> args, System.Func<double, double> fn, ExecutionContext ctx)
     {
-        if (args.Count != 1 || args[0].Kind != ValueKind.Number) return Value.NullValue;
-        return Value.Number(fn(args[0].AsNumber));
+        if (CollectionIteration.Count(args) != 1) return Value.NullValue;
+        var arg = CollectionIteration.Get(args, 0);
+        if (arg.Kind != ValueKind.Number) return Value.NullValue;
+        return Value.Number(fn(arg.AsNumber));
     }
 
     private static Value TwoArgs(IReadOnlyList<Value> args, System.Func<double, double, double> fn, ExecutionContext ctx)
     {
-        if (args.Count != 2 || args[0].Kind != ValueKind.Number || args[1].Kind != ValueKind.Number) return Value.NullValue;
-        return Value.Number(fn(args[0].AsNumber, args[1].AsNumber));
+        if (CollectionIteration.Count(args) != 2) return Value.NullValue;
+        var first = CollectionIteration.Get(args, 0);
+        var second = CollectionIteration.Get(args, 1);
+        if (first.Kind != ValueKind.Number || second.Kind != ValueKind.Number) return Value.NullValue;
+        return Value.Number(fn(first.AsNumber, second.AsNumber));
     }
 
     private static Value ThreeArgs(IReadOnlyList<Value> args, System.Func<double, double, double, double> fn, ExecutionContext ctx)
     {
-        if (args.Count != 3 || args[0].Kind != ValueKind.Number || args[1].Kind != ValueKind.Number || args[2].Kind != ValueKind.Number) return Value.NullValue;
-        return Value.Number(fn(args[0].AsNumber, args[1].AsNumber, args[2].AsNumber));
+        if (CollectionIteration.Count(args) != 3) return Value.NullValue;
+        var first = CollectionIteration.Get(args, 0);
+        var second = CollectionIteration.Get(args, 1);
+        var third = CollectionIteration.Get(args, 2);
+        if (first.Kind != ValueKind.Number || second.Kind != ValueKind.Number || third.Kind != ValueKind.Number) return Value.NullValue;
+        return Value.Number(fn(first.AsNumber, second.AsNumber, third.AsNumber));
     }
 
     private static Value Random(IReadOnlyList<Value> args, ExecutionContext ctx, IRandomProvider random)
     {
-        if (args.Count == 0) return Value.Number(random.NextDouble());
-        if (args.Count == 1 && args[0].Kind == ValueKind.Number) return Value.Number(random.Next((int)args[0].AsNumber));
-        if (args.Count == 2 && args[0].Kind == ValueKind.Number && args[1].Kind == ValueKind.Number) return Value.Number(random.Next((int)args[0].AsNumber, (int)args[1].AsNumber));
+        int count = CollectionIteration.Count(args);
+        if (count == 0) return Value.Number(random.NextDouble());
+        if (count == 1)
+        {
+            var arg = CollectionIteration.Get(args, 0);
+            if (arg.Kind == ValueKind.Number) return Value.Number(random.Next((int)arg.AsNumber));
+        }
+        if (count == 2)
+        {
+            var first = CollectionIteration.Get(args, 0);
+            var second = CollectionIteration.Get(args, 1);
+            if (first.Kind == ValueKind.Number && second.Kind == ValueKind.Number)
+                return Value.Number(random.Next((int)first.AsNumber, (int)second.AsNumber));
+        }
         return Value.NullValue;
     }
 }

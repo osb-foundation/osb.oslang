@@ -51,6 +51,95 @@ namespace Osb.OSLang.Runtime
         [DllImport("osbnative", EntryPoint = "osb_tls_raw_set_limit")]
         private static extern void osb_tls_raw_set_limit(ulong v);
 
+        // ---- Diagnostic syscall (AH=0x01 WRITE) ----
+        [DllImport("osbnative", EntryPoint = "osb_syscall")]
+        private static extern ulong osb_syscall(ulong rax, ulong arg1, ulong arg2, ulong arg3, ulong arg4);
+
+        private static void DiagPrint(string s)
+        {
+#if DIAGNOSTICS
+            if (s == null || s.Length == 0) return;
+            fixed (char* p = s)
+            {
+                var tmp = stackalloc byte[1024];
+                int off = 0;
+                while (off < s.Length)
+                {
+                    int n = s.Length - off;
+                    if (n > 1024) n = 1024;
+                    for (int i = 0; i < n; i++) tmp[i] = (byte)p[off + i];
+                    osb_syscall(0x0100, (ulong)tmp, (ulong)n, 0, 0);
+                    off += n;
+                }
+            }
+#endif
+        }
+
+        private static string ToHex(ulong val)
+        {
+            char[] chars = new char[16];
+            int pos = 15;
+            if (val == 0) return "0x0";
+            while (val > 0 && pos >= 0)
+            {
+                int digit = (int)(val & 0xF);
+                chars[pos] = (char)(digit < 10 ? '0' + digit : 'A' + digit - 10);
+                val >>= 4;
+                pos--;
+            }
+            return "0x" + new string(chars, pos + 1, 15 - pos);
+        }
+
+        private static string ToHex(uint val)
+        {
+            char[] chars = new char[8];
+            int pos = 7;
+            if (val == 0) return "0x0";
+            while (val > 0 && pos >= 0)
+            {
+                int digit = (int)(val & 0xF);
+                chars[pos] = (char)(digit < 10 ? '0' + digit : 'A' + digit - 10);
+                val >>= 4;
+                pos--;
+            }
+            return "0x" + new string(chars, pos + 1, 7 - pos);
+        }
+
+        private static void DiagPrintPtr(string prefix, void* ptr)
+        {
+#if DIAGNOSTICS
+            if (ptr == null)
+            {
+                DiagPrint(prefix + " NULL\r\n");
+            }
+            else
+            {
+                DiagPrint(prefix + " " + ToHex((ulong)ptr) + "\r\n");
+            }
+#endif
+        }
+
+        private static void DiagPrintHex(string prefix, ulong val)
+        {
+#if DIAGNOSTICS
+            DiagPrint(prefix + " " + ToHex(val) + "\r\n");
+#endif
+        }
+
+        private static void DiagPrintHex(string prefix, uint val)
+        {
+#if DIAGNOSTICS
+            DiagPrint(prefix + " " + ToHex(val) + "\r\n");
+#endif
+        }
+
+        private static void DiagPrintInt(string prefix, int val)
+        {
+#if DIAGNOSTICS
+            DiagPrint(prefix + " " + val.ToString() + "\r\n");
+#endif
+        }
+
         // ---- TLS ABI (expected by the runtime / OsbMain DllImports) ----
         [System.Runtime.RuntimeExport("osb_tls_tp")]
         public static ulong osb_tls_tp() => osb_tls_raw_tp();
@@ -76,12 +165,21 @@ namespace Osb.OSLang.Runtime
             ulong alloc = osb_tls_get_alloc();
             ulong limit = osb_tls_get_limit();
             ulong aligned = (size + 7UL) & ~7UL;
+#if DIAGNOSTICS
+            DiagPrint("[DIAG] BumpAlloc: size=" + size.ToString() + " aligned=" + aligned.ToString() + " alloc=" + ToHex(alloc) + " limit=" + ToHex(limit) + " free=" + (limit - alloc).ToString() + "\r\n");
+#endif
             if (alloc + aligned > limit)
             {
+#if DIAGNOSTICS
+                DiagPrint("[DIAG] BumpAlloc: FAILED - out of memory\r\n");
+#endif
                 return null;
             }
             void* obj = (void*)alloc;
             osb_tls_set_alloc(alloc + aligned);
+#if DIAGNOSTICS
+            DiagPrint("[DIAG] BumpAlloc: SUCCESS obj=" + ToHex((ulong)obj) + " new_alloc=" + ToHex(alloc + aligned) + "\r\n");
+#endif
             return obj;
         }
 
@@ -92,10 +190,28 @@ namespace Osb.OSLang.Runtime
         [System.Runtime.RuntimeExport("RhpNewFast")]
         public static void* RhpNewFast(void* mt)
         {
+#if DIAGNOSTICS
+            DiagPrint("[DIAG] RhpNewFast: mt=" + ToHex((ulong)mt) + "\r\n");
+#endif
             byte* m = (byte*)mt;
             ulong baseSize = *(uint*)(m + 4);
+#if DIAGNOSTICS
+            DiagPrint("[DIAG] RhpNewFast: baseSize=" + baseSize.ToString() + "\r\n");
+#endif
             void* obj = BumpAlloc(baseSize);
-            if (obj != null) *(void**)obj = mt;
+            if (obj != null)
+            {
+                *(void**)obj = mt;
+#if DIAGNOSTICS
+                DiagPrint("[DIAG] RhpNewFast: obj=" + ToHex((ulong)obj) + " MT set\r\n");
+#endif
+            }
+#if DIAGNOSTICS
+            else
+            {
+                DiagPrint("[DIAG] RhpNewFast: obj=NULL (allocation failed)\r\n");
+            }
+#endif
             return obj;
         }
 
@@ -108,22 +224,43 @@ namespace Osb.OSLang.Runtime
         [System.Runtime.RuntimeExport("RhpNewArrayFast")]
         public static void* RhpNewArrayFast(void* mt, int length)
         {
+#if DIAGNOSTICS
+            DiagPrint("[DIAG] RhpNewArrayFast: mt=" + ToHex((ulong)mt) + " length=" + length.ToString() + "\r\n");
+#endif
             byte* m = (byte*)mt;
             ulong baseSize = *(uint*)(m + 4);
             ulong compSize = *(ushort*)m;
             ulong size = baseSize + (ulong)length * compSize;
+#if DIAGNOSTICS
+            DiagPrint("[DIAG] RhpNewArrayFast: baseSize=" + baseSize.ToString() + " compSize=" + compSize.ToString() + " totalSize=" + size.ToString() + "\r\n");
+#endif
             void* obj = BumpAlloc(size);
             if (obj != null)
             {
                 *(void**)obj = mt;
                 *(uint*)((byte*)obj + 8) = (uint)length;
+#if DIAGNOSTICS
+                DiagPrint("[DIAG] RhpNewArrayFast: obj=" + ToHex((ulong)obj) + " MT set, length set at +8\r\n");
+#endif
             }
+#if DIAGNOSTICS
+            else
+            {
+                DiagPrint("[DIAG] RhpNewArrayFast: obj=NULL (allocation failed)\r\n");
+            }
+#endif
             return obj;
         }
 
         // RhpNewPtrArrayFast(MethodTable* mt, int length): == RhpNewArrayFast.
         [System.Runtime.RuntimeExport("RhpNewPtrArrayFast")]
-        public static void* RhpNewPtrArrayFast(void* mt, int length) => RhpNewArrayFast(mt, length);
+        public static void* RhpNewPtrArrayFast(void* mt, int length)
+        {
+#if DIAGNOSTICS
+            DiagPrint("[DIAG] RhpNewPtrArrayFast: mt=" + ToHex((ulong)mt) + " length=" + length.ToString() + "\r\n");
+#endif
+            return RhpNewArrayFast(mt, length);
+        }
 
         // RhNewString(MethodTable* mt, nint length): tail-calls RhpNewArrayFast
         // (verified in portable.cpp). The string MethodTable carries BaseSize=header
@@ -131,7 +268,13 @@ namespace Osb.OSLang.Runtime
         // string size; the length field is at offset 8 (caller sets it, as MiniCoreLib
         // String.FastAllocateString does).
         [System.Runtime.RuntimeExport("RhNewString")]
-        public static void* RhNewString(void* mt, nint length) => RhpNewArrayFast(mt, (int)length);
+        public static void* RhNewString(void* mt, nint length)
+        {
+#if DIAGNOSTICS
+            DiagPrint("[DIAG] RhNewString: mt=" + ToHex((ulong)mt) + " length=" + length.ToString() + "\r\n");
+#endif
+            return RhpNewArrayFast(mt, (int)length);
+        }
 
         // ---- Write barriers: no-op for the no-GC runtime (verified: no GC linked) ----
         [System.Runtime.RuntimeExport("RhpAssignRef")]

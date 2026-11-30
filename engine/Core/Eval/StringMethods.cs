@@ -59,9 +59,13 @@ public static class StringMethods
 
     private static Value StringSubstring(HeapString str, IReadOnlyList<Value> args, ExecutionContext ctx, IUtf8Provider utf8)
     {
-        if (args.Count < 1 || args[0].Kind != ValueKind.Number) return Value.NullValue;
-        int start = (int)args[0].AsNumber;
-        int length = args.Count > 1 && args[1].Kind == ValueKind.Number ? (int)args[1].AsNumber : str.CodePointCount - start;
+        int count = CollectionIteration.Count(args);
+        if (count < 1) return Value.NullValue;
+        var first = CollectionIteration.Get(args, 0);
+        if (first.Kind != ValueKind.Number) return Value.NullValue;
+        int start = (int)first.AsNumber;
+        var second = count > 1 ? CollectionIteration.Get(args, 1) : Value.NullValue;
+        int length = count > 1 && second.Kind == ValueKind.Number ? (int)second.AsNumber : str.CodePointCount - start;
         if (start < 0 || start >= str.CodePointCount || length < 0 || start + length > str.CodePointCount)
             return Value.NullValue;
         var subStr = str.SubstringByCodePoints(start, length);
@@ -70,8 +74,10 @@ public static class StringMethods
 
     private static Value StringIndexOf(HeapString str, IReadOnlyList<Value> args, ExecutionContext ctx, IUtf8Provider utf8)
     {
-        if (args.Count != 1 || args[0].Kind != ValueKind.String) return Value.Number(-1);
-        var needle = args[0].AsString;
+        if (CollectionIteration.Count(args) != 1) return Value.Number(-1);
+        var arg = CollectionIteration.Get(args, 0);
+        if (arg.Kind != ValueKind.String) return Value.Number(-1);
+        var needle = arg.AsString;
         int index = str.IndexOf(needle);
         return Value.Number(index);
     }
@@ -93,8 +99,10 @@ public static class StringMethods
 
     private static Value StringLeft(HeapString str, IReadOnlyList<Value> args, ExecutionContext ctx, IUtf8Provider utf8)
     {
-        if (args.Count != 1 || args[0].Kind != ValueKind.Number) return Value.NullValue;
-        int n = (int)args[0].AsNumber;
+        if (CollectionIteration.Count(args) != 1) return Value.NullValue;
+        var arg = CollectionIteration.Get(args, 0);
+        if (arg.Kind != ValueKind.Number) return Value.NullValue;
+        int n = (int)arg.AsNumber;
         if (n < 0 || n > str.CodePointCount) return Value.NullValue;
         var sub = str.SubstringByCodePoints(0, n);
         return Value.String(ctx.Heap.AllocString(sub.ToString()));
@@ -102,8 +110,10 @@ public static class StringMethods
 
     private static Value StringRight(HeapString str, IReadOnlyList<Value> args, ExecutionContext ctx, IUtf8Provider utf8)
     {
-        if (args.Count != 1 || args[0].Kind != ValueKind.Number) return Value.NullValue;
-        int n = (int)args[0].AsNumber;
+        if (CollectionIteration.Count(args) != 1) return Value.NullValue;
+        var arg = CollectionIteration.Get(args, 0);
+        if (arg.Kind != ValueKind.Number) return Value.NullValue;
+        int n = (int)arg.AsNumber;
         if (n < 0 || n > str.CodePointCount) return Value.NullValue;
         var sub = str.SubstringByCodePoints(str.CodePointCount - n, n);
         return Value.String(ctx.Heap.AllocString(sub.ToString()));
@@ -111,20 +121,31 @@ public static class StringMethods
 
     private static Value StringRepeat(HeapString str, IReadOnlyList<Value> args, ExecutionContext ctx)
     {
-        if (args.Count != 1 || args[0].Kind != ValueKind.Number) return Value.NullValue;
-        int n = (int)args[0].AsNumber;
+        if (CollectionIteration.Count(args) != 1) return Value.NullValue;
+        var arg = CollectionIteration.Get(args, 0);
+        if (arg.Kind != ValueKind.Number) return Value.NullValue;
+        int n = (int)arg.AsNumber;
         if (n < 0) return Value.NullValue;
         var text = str.ToString();
-        string result = "";
-        for (int i = 0; i < n; i++) result += text;
-        return Value.String(ctx.Heap.AllocString(result));
+        int totalLength = text.Length * n;
+        var result = new char[totalLength];
+        for (int repeat = 0; repeat < n; repeat++)
+        {
+            int offset = repeat * text.Length;
+            for (int i = 0; i < text.Length; i++)
+                result[offset + i] = text[i];
+        }
+        return Value.String(ctx.Heap.AllocString(new string(result, 0, totalLength)));
     }
 
     private static Value StringInsert(HeapString str, IReadOnlyList<Value> args, ExecutionContext ctx)
     {
-        if (args.Count != 2 || args[0].Kind != ValueKind.Number || args[1].Kind != ValueKind.String) return Value.NullValue;
-        int col = (int)args[0].AsNumber;
-        var ins = args[1].AsString.ToString();
+        if (CollectionIteration.Count(args) != 2) return Value.NullValue;
+        var first = CollectionIteration.Get(args, 0);
+        var second = CollectionIteration.Get(args, 1);
+        if (first.Kind != ValueKind.Number || second.Kind != ValueKind.String) return Value.NullValue;
+        int col = (int)first.AsNumber;
+        var ins = second.AsString.ToString();
         if (col < 0 || col > str.CodePointCount) return Value.NullValue;
         var before = str.SubstringByCodePoints(0, col).ToString();
         var after = str.SubstringByCodePoints(col, str.CodePointCount - col).ToString();
@@ -133,9 +154,12 @@ public static class StringMethods
 
     private static Value StringRemove(HeapString str, IReadOnlyList<Value> args, ExecutionContext ctx)
     {
-        if (args.Count != 2 || args[0].Kind != ValueKind.Number || args[1].Kind != ValueKind.Number) return Value.NullValue;
-        int start = (int)args[0].AsNumber;
-        int count = (int)args[1].AsNumber;
+        if (CollectionIteration.Count(args) != 2) return Value.NullValue;
+        var first = CollectionIteration.Get(args, 0);
+        var second = CollectionIteration.Get(args, 1);
+        if (first.Kind != ValueKind.Number || second.Kind != ValueKind.Number) return Value.NullValue;
+        int start = (int)first.AsNumber;
+        int count = (int)second.AsNumber;
         if (start < 0 || count < 0 || start + count > str.CodePointCount) return Value.NullValue;
         var before = str.SubstringByCodePoints(0, start).ToString();
         var after = str.SubstringByCodePoints(start + count, str.CodePointCount - start - count).ToString();

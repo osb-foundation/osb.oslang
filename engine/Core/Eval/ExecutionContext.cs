@@ -31,7 +31,19 @@ public sealed class ExecutionContext
     public string CurrentExceptionMessage;
     public SourceLocation ExceptionLocation;
     public ControlFlow CurrentFlow = ControlFlow.Normal;
-    public Value ReturnValue;
+    private HeapObject? _returnHeapRef;
+    private ulong _returnPayload;
+    private ValueKind _returnKind;
+    public Value ReturnValue
+    {
+        get => new Value(_returnKind, _returnPayload, _returnHeapRef);
+        set
+        {
+            _returnHeapRef = value._heapRef;
+            _returnPayload = value._payload;
+            _returnKind = value._kind;
+        }
+    }
     public int LoopDepth = 0;
     public bool InSwitch = false;
 
@@ -60,7 +72,7 @@ public sealed class ExecutionContext
 public sealed class Frame
 {
     public readonly Lang.FunctionDecl Function;
-    public readonly Value This; // ME for methods, null for functions
+    public readonly HeapObject? ThisObject; // ME for methods, null for functions
     public readonly Value Base; // BASE for constructors
     public readonly ValueMap Locals = new(8, StringComparer.OrdinalIgnoreCase);
     public int InstructionPointer = 0;
@@ -68,10 +80,10 @@ public sealed class Frame
     public bool InTry = false;
     public int TryCatchFrameIndex = -1;
 
-    public Frame(Lang.FunctionDecl function, Value thisRef = default, Value baseRef = default)
+    public Frame(Lang.FunctionDecl function, HeapObject? thisObject = null, Value baseRef = default)
     {
         Function = function;
-        This = thisRef;
+        ThisObject = thisObject;
         Base = baseRef;
     }
 }

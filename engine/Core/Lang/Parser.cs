@@ -140,7 +140,7 @@ public partial class Parser
         TokenType.Equal or TokenType.NotEqual or
         TokenType.Less or TokenType.Greater or
         TokenType.LessEqual or TokenType.GreaterEqual or
-        TokenType.Assign or TokenType.End or
+        TokenType.Assign or
         TokenType.Then or TokenType.Else or
         TokenType.Elif or TokenType.To or
         TokenType.Step or TokenType.While or

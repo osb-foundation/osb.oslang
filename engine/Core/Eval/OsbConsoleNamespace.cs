@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Osb.Engine.Core.Collections;
 using Osb.Engine.Core.Lang;
 using Osb.Engine.Core.Values;
 using Osb.Engine.Core.Providers;
@@ -17,62 +18,62 @@ public static class OsbConsoleNamespace
     // immediately consumed by HandleKey — no cross-iteration references.
     private static HeapKeyEvent _keyEvent = new(0, '\0', false, false, false);
 
-    public static bool Call(string method, IReadOnlyList<Value> args, SourceLocation location, ExecutionContext ctx, out Value result)
+    public static Value Call(string method, IReadOnlyList<Value> args, SourceLocation location, ExecutionContext ctx, out bool handled)
     {
         var m = method.ToUpperInvariant();
         switch (m)
         {
             case "ENTER":
                 ctx.Host.ConsoleEnter();
-                result = Value.Boolean(true);
-                return true;
+                return Handled(Value.Boolean(true), out handled);
             case "ALTERNATE":
-                if (args.Count != 1 || args[0].Kind != ValueKind.Boolean) { result = Value.NullValue; return false; }
-                ctx.Host.ConsoleAlternate(args[0].AsBoolean);
-                result = Value.Boolean(true);
-                return true;
+                if (CollectionIteration.Count(args) != 1) return NotHandled(out handled);
+                var alternate = CollectionIteration.Get(args, 0);
+                if (alternate.Kind != ValueKind.Boolean) return NotHandled(out handled);
+                ctx.Host.ConsoleAlternate(alternate.AsBoolean);
+                return Handled(Value.Boolean(true), out handled);
             case "HIDECURSOR":
                 ctx.Host.ConsoleHideCursor();
-                result = Value.Boolean(true);
-                return true;
+                return Handled(Value.Boolean(true), out handled);
             case "SHOWCURSOR":
                 ctx.Host.ConsoleShowCursor();
-                result = Value.Boolean(true);
-                return true;
+                return Handled(Value.Boolean(true), out handled);
             case "EXIT":
                 ctx.Host.ConsoleExit();
-                result = Value.Boolean(true);
-                return true;
+                return Handled(Value.Boolean(true), out handled);
             case "GETKEY":
-                result = GetKey(ctx);
-                return true;
+                return Handled(GetKey(ctx), out handled);
             case "SIZE":
-                result = Size(ctx);
-                return true;
+                return Handled(Size(ctx), out handled);
             case "BEGINFRAME":
                 ctx.Host.ConsoleBeginFrame();
-                result = Value.Boolean(true);
-                return true;
+                return Handled(Value.Boolean(true), out handled);
             case "ENDFRAME":
                 ctx.Host.ConsoleEndFrame();
-                result = Value.Boolean(true);
-                return true;
+                return Handled(Value.Boolean(true), out handled);
             case "WRITE":
-                result = Write(args, ctx);
-                return result.Kind != ValueKind.Null;
+                return Handled(Write(args, ctx), out handled);
             case "SETCURSOR":
-                result = SetCursor(args, ctx);
-                return result.Kind != ValueKind.Null;
+                return Handled(SetCursor(args, ctx), out handled);
             case "SHOW":
-                result = Show(args, ctx);
-                return result.Kind != ValueKind.Null;
+                return Handled(Show(args, ctx), out handled);
             case "INPUT":
-                result = Input(ctx);
-                return true;
+                return Handled(Input(ctx), out handled);
             default:
-                result = Value.NullValue;
-                return false;
+                return NotHandled(out handled);
         }
+    }
+
+    private static Value Handled(Value value, out bool handled)
+    {
+        handled = value.Kind != ValueKind.Null;
+        return value;
+    }
+
+    private static Value NotHandled(out bool handled)
+    {
+        handled = false;
+        return Value.NullValue;
     }
 
     private static Value GetKey(ExecutionContext ctx)
@@ -96,24 +97,33 @@ public static class OsbConsoleNamespace
 
     private static Value Write(IReadOnlyList<Value> args, ExecutionContext ctx)
     {
-        if (args.Count != 3 || args[0].Kind != ValueKind.Number || args[1].Kind != ValueKind.Number || args[2].Kind != ValueKind.String)
+        if (CollectionIteration.Count(args) != 3) return Value.NullValue;
+        var rowValue = CollectionIteration.Get(args, 0);
+        var colValue = CollectionIteration.Get(args, 1);
+        var textValue = CollectionIteration.Get(args, 2);
+        if (rowValue.Kind != ValueKind.Number || colValue.Kind != ValueKind.Number || textValue.Kind != ValueKind.String)
             return Value.NullValue;
-        ctx.Host.ConsoleWrite((int)args[0].AsNumber, (int)args[1].AsNumber, args[2].AsString.ToString());
+        ctx.Host.ConsoleWrite((int)rowValue.AsNumber, (int)colValue.AsNumber, textValue.AsString.ToString());
         return Value.Boolean(true);
     }
 
     private static Value SetCursor(IReadOnlyList<Value> args, ExecutionContext ctx)
     {
-        if (args.Count != 2 || args[0].Kind != ValueKind.Number || args[1].Kind != ValueKind.Number)
+        if (CollectionIteration.Count(args) != 2) return Value.NullValue;
+        var rowValue = CollectionIteration.Get(args, 0);
+        var colValue = CollectionIteration.Get(args, 1);
+        if (rowValue.Kind != ValueKind.Number || colValue.Kind != ValueKind.Number)
             return Value.NullValue;
-        ctx.Host.ConsoleSetCursor((int)args[0].AsNumber, (int)args[1].AsNumber);
+        ctx.Host.ConsoleSetCursor((int)rowValue.AsNumber, (int)colValue.AsNumber);
         return Value.Boolean(true);
     }
 
     private static Value Show(IReadOnlyList<Value> args, ExecutionContext ctx)
     {
-        if (args.Count != 1 || args[0].Kind != ValueKind.String) return Value.NullValue;
-        ctx.Host.ConsoleShow(args[0].AsString.ToString());
+        if (CollectionIteration.Count(args) != 1) return Value.NullValue;
+        var textValue = CollectionIteration.Get(args, 0);
+        if (textValue.Kind != ValueKind.String) return Value.NullValue;
+        ctx.Host.ConsoleShow(textValue.AsString.ToString());
         return Value.Boolean(true);
     }
 

@@ -218,11 +218,14 @@ internal static unsafe class OsbMain
     private const ulong HeapLimit = 0x21FFFF0;
     private const int HeapSize = (int)(HeapLimit - HeapBase);
 
-    public static void Main()
-    {
-        // Initialize TLS heap pointers for NativeAOT allocation helpers
-        OsbNative.osb_tls_set_alloc(HeapBase);
-        OsbNative.osb_tls_set_limit(HeapLimit);
+        public static void Main()
+        {
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] MAIN START\r\n");
+#endif
+            // Initialize TLS heap pointers for NativeAOT allocation helpers
+            OsbNative.osb_tls_set_alloc(HeapBase);
+            OsbNative.osb_tls_set_limit(HeapLimit);
 
         // Establish NativeAOT GC-static base pointers. ILC emits
         // __GCSTATICS_<Type> placeholders that the normal runtime patches
@@ -230,10 +233,16 @@ internal static unsafe class OsbMain
         // runs that runtime, so we establish them here before any reference
         // type static field (e.g. Keywords._map) is accessed.
         OsbNative.osb_gcstatics_init();
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] gcstatics done\r\n");
+#endif
 
         // Get command-line arguments
         var argsBuffer = stackalloc byte[260];
         int argsLen = Syscall.GetArgs(argsBuffer, 260);
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] args done\r\n");
+#endif
         string scriptPath;
         string argsStr = string.Empty;
         if (argsLen <= 0)
@@ -243,6 +252,9 @@ internal static unsafe class OsbMain
             // none exists; report ambiguity when multiple candidates exist.
             var cwd = stackalloc byte[256];
             int cl = Syscall.GetCwd(cwd, 256);
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] GetCwd done\r\n");
+#endif
             if (cl < 0) cl = 0;
 
             // Resolve CWD to get the directory inode.
@@ -251,9 +263,15 @@ internal static unsafe class OsbMain
             ulong ds;
             if (!Syscall.ResolvePath(cwd, cl, out dirIno, out dm, out du, out ds))
             {
+#if TEMP_TRACE
+                Syscall.PrintString("[KISS] ResolvePath FAILED\r\n");
+#endif
                 PrintUsage();
                 Syscall.Exit(1);
             }
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] ResolvePath OK\r\n");
+#endif
 
             // Scan directory for entries matching "main.osl" (case-insensitive,
             // 8 bytes). Ext4.FindInDir compares case-insensitively but returns
@@ -267,11 +285,23 @@ internal static unsafe class OsbMain
             var matchName = stackalloc byte[240];
             int matchNameLen = 0;
 
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] scan start\r\n");
+#endif
             for (int idx = 0; ; idx++)
             {
                 var entry = stackalloc byte[240];
+#if TEMP_TRACE
+                Syscall.PrintString("[KISS] dirnext call\r\n");
+#endif
                 if (!Syscall.DirNext(dirIno, idx, entry, 240)) break;
+#if TEMP_TRACE
+                Syscall.PrintString("[KISS] dirnext true\r\n");
+#endif
                 uint entryIno = *(uint*)entry;
+#if TEMP_TRACE
+                Syscall.PrintString("[KISS] entryIno read\r\n");
+#endif
                 if (entryIno == 0) continue;
                 byte entryNameLen = entry[5];
                 if (entryNameLen != 8) continue;
@@ -321,7 +351,13 @@ internal static unsafe class OsbMain
             // Parse arguments: first token is the script source path; anything after
             // the first space is passed to the script as application arguments.
             argsStr = BytesToString(argsBuffer, argsLen);
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] argsStr done\r\n");
+#endif
             scriptPath = ParseScriptPath(argsStr);
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] scriptPath done\r\n");
+#endif
 
             if (scriptPath == null || scriptPath.Length == 0)
             {
@@ -337,6 +373,9 @@ internal static unsafe class OsbMain
         Syscall.PrintString("'\r\n");
 #endif
         string source = ReadSourceFile(scriptPath);
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] source read done\r\n");
+#endif
         if (source == null)
         {
             Syscall.PrintString("Error: Cannot read source file '");
@@ -399,6 +438,11 @@ var lexer = new Osb.Engine.Core.Lang.Lexer(source, utf8);
 #endif
 
         interpreter.Execute(program);
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] EXECUTE DONE flow=");
+        Syscall.PrintString(interpreter.CurrentFlow.ToString());
+        Syscall.PrintString("\r\n");
+#endif
 #if DIAGNOSTICS
         Syscall.PrintString("[KISS] OsbMain: interpreter.Execute returned, flow=");
         Syscall.PrintString(interpreter.CurrentFlow.ToString());
@@ -459,7 +503,13 @@ var lexer = new Osb.Engine.Core.Lang.Lexer(source, utf8);
 
     private static string ReadSourceFile(string path)
     {
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] ReadSourceFile enter\r\n");
+#endif
         int handle = Syscall.Open(path);
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] Open done\r\n");
+#endif
         if (handle < 0)
         {
             return null;

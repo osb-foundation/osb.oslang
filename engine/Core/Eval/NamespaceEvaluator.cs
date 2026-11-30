@@ -16,7 +16,8 @@ internal static class NamespaceEvaluator
     {
         return Value.NativeFunction((args, loc) =>
         {
-            if (StandardLibrary.TryCallNamespace(expr.NamespaceName, "CALL", args, loc, ctx, math, time, random, utf8, out var result))
+            var result = StandardLibrary.TryCallNamespace(expr.NamespaceName, "CALL", args, loc, ctx, math, time, random, utf8, out bool handled);
+            if (handled)
                 return result;
             ctx.Throw($"Unknown namespace call: {expr.NamespaceName}", loc);
             return Value.NullValue;
@@ -31,9 +32,11 @@ internal static class NamespaceEvaluator
         for (int i = 0; i < CollectionIteration.Count(callArgs); i++)
             args.Add(interpreter.Evaluate(CollectionIteration.Get(callArgs, i)));
 
-        if (StandardLibrary.TryCallNamespace(expr.NamespaceName, expr.NamespaceName, args, expr.Location, ctx, math, time, random, utf8, out var result))
-            return result;
-
+        var namespaceResult = StandardLibrary.TryCallNamespace(expr.NamespaceName, expr.NamespaceName, args, expr.Location, ctx, math, time, random, utf8, out bool namespaceHandled);
+        if (namespaceHandled)
+        {
+            return namespaceResult;
+        }
         ctx.Throw($"Unknown namespace function: {expr.NamespaceName}", expr.Location);
         return Value.NullValue;
     }
