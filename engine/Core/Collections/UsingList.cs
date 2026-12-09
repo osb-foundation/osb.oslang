@@ -47,7 +47,9 @@ public sealed class UsingList
     public UsingDecl[] ToArray()
     {
         var result = new UsingDecl[_count];
-        System.Array.Copy(_items, result, _count);
+        // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+        for (int i = 0; i < _count; i++)
+            result[i] = _items[i];
         return result;
     }
 
@@ -55,7 +57,9 @@ public sealed class UsingList
     {
         int newCapacity = _items.Length == 0 ? 4 : _items.Length * 2;
         var newItems = new UsingDecl[newCapacity];
-        System.Array.Copy(_items, newItems, _count);
+        // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+        for (int i = 0; i < _count; i++)
+            newItems[i] = _items[i];
         _items = newItems;
     }
 

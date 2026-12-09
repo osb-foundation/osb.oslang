@@ -3,6 +3,9 @@ using Osb.Engine.Core.Lang;
 using Osb.Engine.Core.Values;
 using Osb.Engine.Core.Heap;
 using Osb.Engine.Core.Providers;
+#if DIAGNOSTICS || ARRAYTRACE
+using OsbKT;
+#endif
 
 namespace Osb.Engine.Core.Eval;
 
@@ -11,6 +14,13 @@ namespace Osb.Engine.Core.Eval;
 /// </summary>
 internal sealed class ExpressionEvaluator
 {
+#if DIAGNOSTICS || ARRAYTRACE
+    private static void DiagPrint(string s)
+    {
+        if (s == null || s.Length == 0) return;
+        Syscall.PrintString(s);
+    }
+#endif
     private readonly Interpreter _interpreter;
     private readonly ExecutionContext _ctx;
     private readonly IMathProvider _math;
@@ -75,11 +85,27 @@ internal sealed class ExpressionEvaluator
     private Value EvaluateArray(Lang.ArrayLiteralExpr expr)
     {
         var elements = expr.Elements;
-        var arr = _ctx.Heap.AllocArray(CollectionIteration.Count(elements));
-        for (int i = 0; i < CollectionIteration.Count(elements); i++)
+        var count = CollectionIteration.Count(elements);
+        var arr = _ctx.Heap.AllocArray(count);
+#if DIAGNOSTICS || ARRAYTRACE
+        DiagPrint("[TRACE] EvaluateArray elems=" + count + " elemType=" + (elements == null ? "null" : elements.GetType().Name) + "\r\n");
+#endif
+        for (int i = 0; i < count; i++)
         {
-            arr.Items[i] = Evaluate(CollectionIteration.Get(elements, i));
+            var elem = CollectionIteration.Get(elements, i);
+            var v = Evaluate(elem);
+#if DIAGNOSTICS || ARRAYTRACE
+            if (i < 4)
+                DiagPrint("[TRACE] EvaluateArray i=" + i + " elem=" + (elem == null ? "null" : elem.GetType().Name) +
+                          " v=" + v.Kind + "/" + v.ToString() + "\r\n");
+#endif
+            ValueArrayStore.Set(arr.Items, i, v._kind, v._payload, v._heapRef);
         }
+#if DIAGNOSTICS || ARRAYTRACE
+        DiagPrint("[TRACE] EvaluateArray arrLen=" + arr.Length +
+                  " item0=" + (arr.Length > 0 ? arr.Items[0].Kind + "/" + arr.Items[0].ToString() : "n/a") +
+                  " item1=" + (arr.Length > 1 ? arr.Items[1].Kind + "/" + arr.Items[1].ToString() : "n/a") + "\r\n");
+#endif
         return Value.Array(arr);
     }
 
@@ -327,6 +353,11 @@ internal sealed class ExpressionEvaluator
             return Value.NullValue;
         }
 
+#if DIAGNOSTICS || ARRAYTRACE
+        DiagPrint("[TRACE] ReadIdx arrLen=" + arr.AsArray.Length +
+                  " idx=" + arrIndex + " item=" + arr.AsArray.Items[arrIndex].Kind + "/" +
+                  arr.AsArray.Items[arrIndex].ToString() + "\r\n");
+#endif
         return arr.AsArray.Items[arrIndex];
     }
 
@@ -409,6 +440,12 @@ internal sealed class ExpressionEvaluator
                 ">=" => Value.Boolean(l >= r),
                 _ => Value.NullValue,
             };
+        }
+
+        if (left.Kind == ValueKind.Boolean && right.Kind == ValueKind.Boolean)
+        {
+            if (expr.Operator == "AND") return Value.Boolean(left.AsBoolean && right.AsBoolean);
+            if (expr.Operator == "OR") return Value.Boolean(left.AsBoolean || right.AsBoolean);
         }
 
         if (expr.Operator == "=" || expr.Operator == "<>")

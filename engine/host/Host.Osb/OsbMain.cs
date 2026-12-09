@@ -1,4 +1,5 @@
 using OsbKT;
+using Osb.Engine.Core.Values;
 
 /// <summary>
 /// Freestanding OSB Ring3 host API (osbkt syscalls); no BCL, MiniCoreLib String.
@@ -428,7 +429,12 @@ var lexer = new Osb.Engine.Core.Lang.Lexer(source, utf8);
             int len = p - start;
             var chars = stackalloc char[len];
             for (int k = 0; k < len; k++) chars[k] = argsStr[start + k];
-            argsArr.Items[ai++] = Osb.Engine.Core.Values.Value.String(heap.AllocString(new string(chars, len)));
+            ValueArrayStore.Set(
+                argsArr.Items,
+                ai++,
+                ValueKind.String,
+                0,
+                heap.AllocString(new string(chars, len)));
         }
         interpreter.SetGlobal("ARGS", Osb.Engine.Core.Values.Value.Array(argsArr));
 #if DIAGNOSTICS
@@ -448,6 +454,11 @@ var lexer = new Osb.Engine.Core.Lang.Lexer(source, utf8);
         Syscall.PrintString(interpreter.CurrentFlow.ToString());
         Syscall.PrintString("\r\n");
 #endif
+            if (interpreter.CurrentFlow == Osb.Engine.Core.Eval.ControlFlow.OOM)
+            {
+                Syscall.PrintString("OSLANG OOM: allocation failure; current operation aborted\r\n");
+                Syscall.Exit(3);
+            }
             if (interpreter.CurrentFlow == Osb.Engine.Core.Eval.ControlFlow.Exception)
             {
                 Syscall.PrintString("Runtime error: ");

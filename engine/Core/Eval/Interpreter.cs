@@ -5,7 +5,7 @@ using Osb.Engine.Core.Values;
 using Osb.Engine.Core.Heap;
 using Osb.Engine.Core.Providers;
 using Osb.Engine.Core.Host;
-#if DIAGNOSTICS
+#if DIAGNOSTICS || ARRAYTRACE
 using OsbKT;
 #endif
 
@@ -47,7 +47,7 @@ public sealed class Interpreter
     /// </summary>
     private Lang.Program? _program;
 
-#if DIAGNOSTICS
+#if DIAGNOSTICS || ARRAYTRACE
     private static void DiagPrint(string s)
     {
         if (s == null || s.Length == 0) return;
@@ -174,26 +174,24 @@ public sealed class Interpreter
         // Built-in KEYCODE enum (PC key codes), used by KISS and other OSLANG programs.
         // Member values are stored as NumberLiteralExpr so EvaluateMemberAccess
         // returns Value.Number(memberValue) — matching Key.KEY (the raw key code).
-        var keycodeMembers = new Lang.EnumMemberDecl[]
-        {
-            new Lang.EnumMemberDecl("UNKNOWN", new Lang.NumberLiteralExpr(0, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("ENTER", new Lang.NumberLiteralExpr(13, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("ESC", new Lang.NumberLiteralExpr(27, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("BACKSPACE", new Lang.NumberLiteralExpr(8, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("TAB", new Lang.NumberLiteralExpr(9, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("SPACE", new Lang.NumberLiteralExpr(32, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("UP", new Lang.NumberLiteralExpr(101, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("DOWN", new Lang.NumberLiteralExpr(102, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("RIGHT", new Lang.NumberLiteralExpr(103, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("LEFT", new Lang.NumberLiteralExpr(104, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("HOME", new Lang.NumberLiteralExpr(105, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("END", new Lang.NumberLiteralExpr(106, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("PAGEUP", new Lang.NumberLiteralExpr(107, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("PAGEDOWN", new Lang.NumberLiteralExpr(108, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("DELETE", new Lang.NumberLiteralExpr(109, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("F1", new Lang.NumberLiteralExpr(110, SourceLocation.Unknown), SourceLocation.Unknown),
-            new Lang.EnumMemberDecl("F12", new Lang.NumberLiteralExpr(111, SourceLocation.Unknown), SourceLocation.Unknown),
-        };
+        var keycodeMembers = new NodeList<Lang.EnumMemberDecl>();
+        keycodeMembers.Add(new Lang.EnumMemberDecl("UNKNOWN", new Lang.NumberLiteralExpr(0, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("ENTER", new Lang.NumberLiteralExpr(13, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("ESC", new Lang.NumberLiteralExpr(27, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("BACKSPACE", new Lang.NumberLiteralExpr(8, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("TAB", new Lang.NumberLiteralExpr(9, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("SPACE", new Lang.NumberLiteralExpr(32, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("UP", new Lang.NumberLiteralExpr(101, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("DOWN", new Lang.NumberLiteralExpr(102, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("RIGHT", new Lang.NumberLiteralExpr(103, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("LEFT", new Lang.NumberLiteralExpr(104, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("HOME", new Lang.NumberLiteralExpr(105, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("END", new Lang.NumberLiteralExpr(106, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("PAGEUP", new Lang.NumberLiteralExpr(107, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("PAGEDOWN", new Lang.NumberLiteralExpr(108, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("DELETE", new Lang.NumberLiteralExpr(109, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("F1", new Lang.NumberLiteralExpr(110, SourceLocation.Unknown), SourceLocation.Unknown));
+        keycodeMembers.Add(new Lang.EnumMemberDecl("F12", new Lang.NumberLiteralExpr(111, SourceLocation.Unknown), SourceLocation.Unknown));
         RegisterEnum(new Lang.EnumDecl("KEYCODE", keycodeMembers, SourceLocation.Unknown));
         var usings = program.Usings;
         for (int i = 0; i < CollectionIteration.Count(usings); i++) RegisterUsing(CollectionIteration.Get(usings, i));
@@ -455,15 +453,29 @@ public sealed class Interpreter
                 }
                 break;
             case Lang.IndexTarget it:
+            {
                 var arr = Evaluate(it.Array);
                 var idx = Evaluate(it.Index);
                 if (arr.Kind == ValueKind.Array && idx.Kind == ValueKind.Number)
                 {
                     int i = (int)idx.AsNumber;
                     if (i >= 0 && i < arr.AsArray.Length)
-                        arr.AsArray.Items[i] = value;
+                    {
+#if DIAGNOSTICS || ARRAYTRACE
+                        DiagPrint("[TRACE] AssignIdx arrLen=" + arr.AsArray.Length +
+                                  " i=" + i + " value=" + value.Kind + "/" + value.ToString() +
+                                  " old=" + arr.AsArray.Items[i].Kind + "/" + arr.AsArray.Items[i].ToString() + "\r\n");
+#endif
+                        ValueArrayStore.Set(arr.AsArray.Items, i, value._kind, value._payload, value._heapRef);
+#if DIAGNOSTICS || ARRAYTRACE
+                        DiagPrint("[TRACE] AssignIdx after arrLen=" + arr.AsArray.Length +
+                                  " item0=" + arr.AsArray.Items[0].Kind + "/" + arr.AsArray.Items[0].ToString() +
+                                  " itemi=" + arr.AsArray.Items[i].Kind + "/" + arr.AsArray.Items[i].ToString() + "\r\n");
+#endif
+                    }
                 }
                 break;
+            }
             case Lang.MemberTarget mt:
                 var obj = Evaluate(mt.Object);
                 if (obj.Kind == ValueKind.Object)

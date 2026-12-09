@@ -23,7 +23,9 @@ internal static class BigIntegerDivision
         if (cmp == 0) return (new ulong[] { 1 }, Array.Empty<ulong>());
 
         var remainder = new ulong[a.Length];
-        Array.Copy(a, remainder, a.Length);
+        // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+        for (int i = 0; i < a.Length; i++)
+            remainder[i] = a[i];
         var quotient = new ulong[a.Length];
 
         int n = b.Length;
@@ -90,7 +92,9 @@ internal static class BigIntegerDivision
         {
             if (bitShift == 0)
             {
-                Array.Copy(a, wordShift, quotient, 0, qLen);
+                // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+                for (int i = 0; i < qLen; i++)
+                    quotient[i] = a[wordShift + i];
             }
             else
             {
@@ -108,12 +112,16 @@ internal static class BigIntegerDivision
         if (bitShift == 0)
         {
             int copyLen = wordShift < a.Length ? wordShift : a.Length;
-            Array.Copy(a, 0, remainder, 0, copyLen);
+            // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+            for (int i = 0; i < copyLen; i++)
+                remainder[i] = a[i];
         }
         else
         {
             int copyLen = (wordShift + 1) < a.Length ? (wordShift + 1) : a.Length;
-            Array.Copy(a, 0, remainder, 0, copyLen);
+            // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+            for (int i = 0; i < copyLen; i++)
+                remainder[i] = a[i];
             ulong mask = (1UL << bitShift) - 1;
             if (wordShift < remainder.Length)
                 remainder[wordShift] &= mask;
@@ -194,7 +202,9 @@ internal static class BigIntegerDivision
         while (i > 0 && words[i - 1] == 0) i--;
         if (i == words.Length) return words;
         var result = new ulong[i];
-        Array.Copy(words, result, i);
+        // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+        for (int j = 0; j < i; j++)
+            result[j] = words[j];
         return result;
     }
 }

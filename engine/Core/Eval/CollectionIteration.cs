@@ -37,12 +37,14 @@ internal static class CollectionIteration
     public static int Count<T>(IReadOnlyList<T> list)
     {
         if (list is NodeList<T> nl) return nl.Count;
+        if (list is T[] arr) return arr.Length;
         return list.Count;
     }
 
     public static T Get<T>(IReadOnlyList<T> list, int index)
     {
         if (list is NodeList<T> nl) return nl[index];
+        if (list is T[] arr) return arr[index];
         return list[index];
     }
 }

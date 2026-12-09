@@ -31,8 +31,9 @@ public static class ArrayMethods
     {
         if (args.Count != 1) return Value.NullValue;
         var newItems = new Value[array.Length + 1];
-        System.Array.Copy(array.Items, newItems, array.Length);
-        newItems[array.Length] = args[0];
+        for (int i = 0; i < array.Length; i++)
+            CopyValue(array.Items, i, newItems, i);
+        ValueArrayStore.Set(newItems, array.Length, args[0]._kind, args[0]._payload, args[0]._heapRef);
         array.Items = newItems;
         return Value.Number(array.Length);
     }
@@ -42,7 +43,8 @@ public static class ArrayMethods
         if (array.Length == 0) return Value.NullValue;
         var last = array.Items[array.Length - 1];
         var newItems = new Value[array.Length - 1];
-        System.Array.Copy(array.Items, newItems, array.Length - 1);
+        for (int i = 0; i < newItems.Length; i++)
+            CopyValue(array.Items, i, newItems, i);
         array.Items = newItems;
         return last;
     }
@@ -70,8 +72,10 @@ public static class ArrayMethods
         int index = (int)args[0].AsNumber;
         if (index < 0 || index >= array.Length) return Value.NullValue;
         var newItems = new Value[array.Length - 1];
-        System.Array.Copy(array.Items, 0, newItems, 0, index);
-        System.Array.Copy(array.Items, index + 1, newItems, index, array.Length - index - 1);
+        for (int i = 0; i < index; i++)
+            CopyValue(array.Items, i, newItems, i);
+        for (int i = index; i < newItems.Length; i++)
+            CopyValue(array.Items, i + 1, newItems, i);
         array.Items = newItems;
         return Value.Number(array.Length);
     }
@@ -82,11 +86,19 @@ public static class ArrayMethods
         int index = (int)args[0].AsNumber;
         if (index < 0 || index > array.Length) return Value.NullValue;
         var newItems = new Value[array.Length + 1];
-        System.Array.Copy(array.Items, 0, newItems, 0, index);
-        newItems[index] = args[1];
-        System.Array.Copy(array.Items, index, newItems, index + 1, array.Length - index);
+        for (int i = 0; i < index; i++)
+            CopyValue(array.Items, i, newItems, i);
+        ValueArrayStore.Set(newItems, index, args[1]._kind, args[1]._payload, args[1]._heapRef);
+        for (int i = index; i < array.Length; i++)
+            CopyValue(array.Items, i, newItems, i + 1);
         array.Items = newItems;
         return Value.Number(array.Length);
+    }
+
+    private static void CopyValue(Value[] source, int sourceIndex, Value[] destination, int destinationIndex)
+    {
+        var item = source[sourceIndex];
+        ValueArrayStore.Set(destination, destinationIndex, item._kind, item._payload, item._heapRef);
     }
 
     private static bool ValuesEqual(Value a, Value b)

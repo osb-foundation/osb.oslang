@@ -33,7 +33,9 @@ public static class StringMethods
     {
         // SQ-002: ASCII-only case folding - operate on UTF-8 bytes
         var bytes = new byte[str.ByteLength];
-        System.Array.Copy(str.Utf8Bytes, bytes, str.ByteLength);
+        // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+        for (int i = 0; i < str.ByteLength; i++)
+            bytes[i] = str.Utf8Bytes[i];
         for (int i = 0; i < str.ByteLength; i++)
         {
             byte b = bytes[i];
@@ -47,7 +49,9 @@ public static class StringMethods
     {
         // SQ-002: ASCII-only case folding - operate on UTF-8 bytes
         var bytes = new byte[str.ByteLength];
-        System.Array.Copy(str.Utf8Bytes, bytes, str.ByteLength);
+        // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+        for (int i = 0; i < str.ByteLength; i++)
+            bytes[i] = str.Utf8Bytes[i];
         for (int i = 0; i < str.ByteLength; i++)
         {
             byte b = bytes[i];
@@ -66,8 +70,13 @@ public static class StringMethods
         int start = (int)first.AsNumber;
         var second = count > 1 ? CollectionIteration.Get(args, 1) : Value.NullValue;
         int length = count > 1 && second.Kind == ValueKind.Number ? (int)second.AsNumber : str.CodePointCount - start;
-        if (start < 0 || start >= str.CodePointCount || length < 0 || start + length > str.CodePointCount)
-            return Value.NullValue;
+        // Clamp to the actual string length so SUBSTRING on an empty/short string
+        // returns an empty string instead of failing (and so LEFT/RIGHT semantics stay consistent).
+        int len = str.CodePointCount;
+        if (start < 0) start = 0;
+        if (start > len) start = len;
+        if (length < 0) length = 0;
+        if (start + length > len) length = len - start;
         var subStr = str.SubstringByCodePoints(start, length);
         return Value.String(ctx.Heap.AllocString(subStr.ToString()));
     }
@@ -103,7 +112,8 @@ public static class StringMethods
         var arg = CollectionIteration.Get(args, 0);
         if (arg.Kind != ValueKind.Number) return Value.NullValue;
         int n = (int)arg.AsNumber;
-        if (n < 0 || n > str.CodePointCount) return Value.NullValue;
+        if (n < 0) n = 0;
+        if (n > str.CodePointCount) n = str.CodePointCount;
         var sub = str.SubstringByCodePoints(0, n);
         return Value.String(ctx.Heap.AllocString(sub.ToString()));
     }
@@ -114,7 +124,8 @@ public static class StringMethods
         var arg = CollectionIteration.Get(args, 0);
         if (arg.Kind != ValueKind.Number) return Value.NullValue;
         int n = (int)arg.AsNumber;
-        if (n < 0 || n > str.CodePointCount) return Value.NullValue;
+        if (n < 0) n = 0;
+        if (n > str.CodePointCount) n = str.CodePointCount;
         var sub = str.SubstringByCodePoints(str.CodePointCount - n, n);
         return Value.String(ctx.Heap.AllocString(sub.ToString()));
     }
@@ -146,9 +157,11 @@ public static class StringMethods
         if (first.Kind != ValueKind.Number || second.Kind != ValueKind.String) return Value.NullValue;
         int col = (int)first.AsNumber;
         var ins = second.AsString.ToString();
-        if (col < 0 || col > str.CodePointCount) return Value.NullValue;
+        int len = str.CodePointCount;
+        if (col < 0) col = 0;
+        if (col > len) col = len;
         var before = str.SubstringByCodePoints(0, col).ToString();
-        var after = str.SubstringByCodePoints(col, str.CodePointCount - col).ToString();
+        var after = str.SubstringByCodePoints(col, len - col).ToString();
         return Value.String(ctx.Heap.AllocString(before + ins + after));
     }
 
@@ -160,9 +173,13 @@ public static class StringMethods
         if (first.Kind != ValueKind.Number || second.Kind != ValueKind.Number) return Value.NullValue;
         int start = (int)first.AsNumber;
         int count = (int)second.AsNumber;
-        if (start < 0 || count < 0 || start + count > str.CodePointCount) return Value.NullValue;
+        int len = str.CodePointCount;
+        if (start < 0) start = 0;
+        if (start > len) start = len;
+        if (count < 0) count = 0;
+        if (start + count > len) count = len - start;
         var before = str.SubstringByCodePoints(0, start).ToString();
-        var after = str.SubstringByCodePoints(start + count, str.CodePointCount - start - count).ToString();
+        var after = str.SubstringByCodePoints(start + count, len - start - count).ToString();
         return Value.String(ctx.Heap.AllocString(before + after));
     }
 }

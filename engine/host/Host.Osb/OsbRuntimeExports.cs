@@ -156,6 +156,14 @@ namespace Osb.OSLang.Runtime
         [System.Runtime.RuntimeExport("osb_tls_set_limit")]
         public static void osb_tls_set_limit(ulong v) => osb_tls_raw_set_limit(v);
 
+        // OSB Card 24 Route C — deterministic fault injection for the first
+        // vertical slice. Sets the bump limit relative to the current
+        // allocation pointer. Test-only; not part of the production ABI.
+        public static void OsbTestSetLimit(ulong extraBytes)
+        {
+            osb_tls_set_limit(osb_tls_get_alloc() + extraBytes);
+        }
+
         // ---- Allocation helpers (real NativeAOT MethodTable*-based ABI) ----
 
         // Bump-pointer allocation from the thread-local arena. Aligns size up to 8

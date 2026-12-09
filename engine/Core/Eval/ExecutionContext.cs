@@ -16,6 +16,7 @@ public enum ControlFlow
     Break,
     Continue,
     Exception,
+    OOM,
 }
 
 /// <summary>
@@ -64,6 +65,20 @@ public sealed class ExecutionContext
         ExceptionLocation = location;
         CurrentFlow = ControlFlow.Exception;
     }
+
+    /// <summary>
+    /// Records a non-throwing allocation failure (OSB Card 24 Route C). The
+    /// JIT failure path returns NULL; the owner of the allocation calls this
+    /// after observing the NULL. No exception is thrown and nothing is
+    /// allocated here.
+    /// </summary>
+    public void SignalOom(string message)
+    {
+        OomMessage = message;
+        CurrentFlow = ControlFlow.OOM;
+    }
+
+    public string OomMessage;
 }
 
 /// <summary>

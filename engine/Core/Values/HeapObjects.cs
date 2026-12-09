@@ -93,15 +93,18 @@ public sealed class HeapString : HeapObject
     /// </summary>
     public HeapString SubstringByCodePoints(int start, int length)
     {
-        if (start < 0 || start >= CodePointCount || length < 0 || start + length > CodePointCount)
+        if (start < 0 || length < 0 || start > CodePointCount || start + length > CodePointCount)
             throw new System.ArgumentOutOfRangeException();
 
-        int byteStart = CodePointOffsets[start];
+        int byteStart = start == CodePointCount ? ByteLength : CodePointOffsets[start];
         int byteEnd = (start + length < CodePointCount) ? CodePointOffsets[start + length] : ByteLength;
         int byteLen = byteEnd - byteStart;
 
         var newBytes = new byte[byteLen];
-        System.Array.Copy(Utf8Bytes, byteStart, newBytes, 0, byteLen);
+        // Manual copy: System.Array.Copy is unreliable in the freestanding
+        // NativeAOT path (it dropped elements / copied zero bytes).
+        for (int i = 0; i < byteLen; i++)
+            newBytes[i] = Utf8Bytes[byteStart + i];
 
         // Build new offset table
         var newOffsets = new int[length];

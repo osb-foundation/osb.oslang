@@ -37,7 +37,10 @@ public static class OsbFileNamespace
         var lines = ctx.Host.FileReadLines(args[0].AsString.ToString());
         var arr = ctx.Heap.AllocArray(lines.Length);
         for (int i = 0; i < lines.Length; i++)
-            arr.Items[i] = Value.String(ctx.Heap.AllocString(lines[i]));
+        {
+            var line = ctx.Heap.AllocString(lines[i]);
+            ValueArrayStore.Set(arr.Items, i, ValueKind.String, 0, line);
+        }
         return Value.Array(arr);
     }
 

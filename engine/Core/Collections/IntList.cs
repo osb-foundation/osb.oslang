@@ -32,7 +32,19 @@ public sealed class IntList
 
     public void Add(int item)
     {
-        if (_count == _items.Length) Grow();
+        if (_count == _items.Length)
+        {
+            int[] grown = Grow();
+            if (grown == null)
+            {
+                // OSB Card 24 Route C: the JIT newarr failure path returned
+                // NULL. Record the non-throwing OOM and do not expose a
+                // partially grown list or write past the old capacity.
+                Osb.Engine.Core.Heap.OomSignal.Mark();
+                return;
+            }
+            _items = grown;
+        }
         _items[_count++] = item;
     }
 
@@ -44,15 +56,22 @@ public sealed class IntList
     public int[] ToArray()
     {
         var result = new int[_count];
-        System.Array.Copy(_items, result, _count);
+        // Manual copy: System.Array.Copy is unreliable in the freestanding
+        // NativeAOT path (it dropped elements / copied zero bytes).
+        for (int i = 0; i < _count; i++)
+            result[i] = _items[i];
         return result;
     }
 
-    private void Grow()
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private int[] Grow()
     {
         int newCapacity = _items.Length == 0 ? 4 : _items.Length * 2;
         var newItems = new int[newCapacity];
-        System.Array.Copy(_items, newItems, _count);
-        _items = newItems;
+        // Manual copy: System.Array.Copy is unreliable in the freestanding
+        // NativeAOT path (it dropped elements / copied zero bytes).
+        for (int i = 0; i < _count; i++)
+            newItems[i] = _items[i];
+        return newItems;
     }
 }

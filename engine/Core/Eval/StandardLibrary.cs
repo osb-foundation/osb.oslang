@@ -6,6 +6,10 @@ using Osb.Engine.Core.Values;
 using Osb.Engine.Core.Heap;
 using Osb.Engine.Core.Providers;
 
+#if FREESTANDING
+using Osb.OSLang.Runtime;
+#endif
+
 namespace Osb.Engine.Core.Eval;
 
 /// <summary>
@@ -20,6 +24,34 @@ public static class StandardLibrary
         IMathProvider math, ITimeProvider time, IRandomProvider random, IUtf8Provider utf8, out bool handled)
     {
         var upper = name.ToUpperInvariant();
+
+#if FREESTANDING
+        // OSB Card 24 Route C — deterministic fault injection. The limit is
+        // set relative to the current bump pointer; the IntList then grows
+        // past it. The JIT newarr failure path returns NULL, Add marks
+        // OomSignal, and the interpreter stops the current operation.
+        if (upper == "OSB_TEST_OOM")
+        {
+            handled = true;
+            OsbRuntimeExports.OsbTestSetLimit(500000);
+            var list = new IntList(100000);
+            for (int i = 0; i < 1001; i++) list.Add(i);
+            return Value.Number(list.Count);
+        }
+
+        if (upper == "OSB_TEST_OOM2")
+        {
+            handled = true;
+            OsbRuntimeExports.OsbTestSetLimit(7000);
+            int[] big = MakeBig(2000);
+            if (big == null)
+            {
+                OomSignal.Mark();
+                return Value.Number(0);
+            }
+            return Value.Number(big.Length);
+        }
+#endif
 
         // String functions
         if (upper == "STR")
@@ -169,8 +201,10 @@ public static class StandardLibrary
 
     private static string AsciiToUpper(HeapString s, IUtf8Provider utf8)
     {
-        // SQ-002: ASCII-only - operate on UTF-8 bytes directly
-        var bytes = s.Utf8Bytes;
+        // SQ-002: ASCII-only - operate on UTF-8 bytes directly, without mutating the source.
+        var bytes = new byte[s.ByteLength];
+        for (int i = 0; i < bytes.Length; i++)
+            bytes[i] = s.Utf8Bytes[i];
         for (int i = 0; i < bytes.Length; i++)
         {
             byte b = bytes[i];
@@ -182,8 +216,10 @@ public static class StandardLibrary
 
     private static string AsciiToLower(HeapString s, IUtf8Provider utf8)
     {
-        // SQ-002: ASCII-only - operate on UTF-8 bytes directly
-        var bytes = s.Utf8Bytes;
+        // SQ-002: ASCII-only - operate on UTF-8 bytes directly, without mutating the source.
+        var bytes = new byte[s.ByteLength];
+        for (int i = 0; i < bytes.Length; i++)
+            bytes[i] = s.Utf8Bytes[i];
         for (int i = 0; i < bytes.Length; i++)
         {
             byte b = bytes[i];
@@ -192,4 +228,10 @@ public static class StandardLibrary
         }
         return utf8.GetString(bytes);
     }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static int[] MakeBig(int n)
+    {
+        return new int[n];
+    }
+
 }

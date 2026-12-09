@@ -97,7 +97,11 @@ public sealed class ValueArray : IReadOnlyList<Value>
         if ((uint)index >= (uint)_count) return false;
         _count--;
         if (index < _count)
-            System.Array.Copy(_items, index + 1, _items, index, _count - index);
+        {
+            // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+            for (int i = index; i < _count; i++)
+                _items[i] = _items[i + 1];
+        }
         _items[_count] = null;
         return true;
     }
@@ -116,7 +120,10 @@ public sealed class ValueArray : IReadOnlyList<Value>
     {
         var result = new Value[_count];
         for (int i = 0; i < _count; i++)
-            result[i] = _items[i]!.ToValue();
+        {
+            var slot = _items[i]!;
+            ValueArrayStore.Set(result, i, slot.Kind, slot.Payload, slot.HeapRef);
+        }
         return result;
     }
 
@@ -134,7 +141,9 @@ public sealed class ValueArray : IReadOnlyList<Value>
     private void GrowTo(int capacity)
     {
         var newItems = new Slot?[capacity];
-        System.Array.Copy(_items, newItems, _count);
+        // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+        for (int i = 0; i < _count; i++)
+            newItems[i] = _items[i];
         _items = newItems;
     }
 

@@ -43,7 +43,9 @@ public readonly struct BigInteger : IEquatable<BigInteger>, IComparable<BigInteg
         while (i > 0 && words[i - 1] == 0) i--;
         if (i == words.Length) return words;
         var result = new ulong[i];
-        Array.Copy(words, result, i);
+        // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+        for (int j = 0; j < i; j++)
+            result[j] = words[j];
         return result;
     }
 

@@ -236,6 +236,32 @@ internal static class ClosureEqualityTests
         public string? ReadLine() => null;
         public void Clear() { }
         public void Exit(int code = 0) { }
+        public string? GetCwd() => null;
+        public void ConsoleEnter() { }
+        public void ConsoleAlternate(bool on) { }
+        public void ConsoleHideCursor() { }
+        public void ConsoleShowCursor() { }
+        public void ConsoleExit() { }
+        public void ConsoleGetKey(out int keyCode, out char character, out bool ctrl)
+        {
+            keyCode = 0;
+            character = '\0';
+            ctrl = false;
+        }
+        public void ConsoleSize(out int width, out int height)
+        {
+            width = 80;
+            height = 25;
+        }
+        public void ConsoleBeginFrame() { }
+        public void ConsoleEndFrame() { }
+        public void ConsoleWrite(int row, int col, string text) { }
+        public void ConsoleSetCursor(int row, int col) { }
+        public void ConsoleShow(string text) { }
+        public string ConsoleInput() => "";
+        public bool FileExists(string path) => false;
+        public string[] FileReadLines(string path) => [];
+        public void FileWriteLines(string path, string[] lines) { }
     }
 
     private sealed class MathProvider : IMathProvider

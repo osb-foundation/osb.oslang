@@ -54,7 +54,9 @@ public sealed class StringList
     public string[] ToArray()
     {
         var result = new string[_count];
-        System.Array.Copy(_items, result, _count);
+        // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+        for (int i = 0; i < _count; i++)
+            result[i] = _items[i];
         return result;
     }
 
@@ -62,7 +64,9 @@ public sealed class StringList
     {
         int newCapacity = _items.Length == 0 ? 4 : _items.Length * 2;
         var newItems = new string[newCapacity];
-        System.Array.Copy(_items, newItems, _count);
+        // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+        for (int i = 0; i < _count; i++)
+            newItems[i] = _items[i];
         _items = newItems;
     }
 

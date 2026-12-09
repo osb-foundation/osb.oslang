@@ -60,7 +60,9 @@ public sealed class FrameStack
     {
         int newCapacity = _frames.Length * 2;
         var newFrames = new Frame[newCapacity];
-        System.Array.Copy(_frames, newFrames, _count);
+        // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+        for (int i = 0; i < _count; i++)
+            newFrames[i] = _frames[i];
         _frames = newFrames;
     }
 }

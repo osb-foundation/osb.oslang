@@ -137,6 +137,15 @@ internal sealed class StatementExecutor
                 }
                 break;
         }
+
+        // OSB Card 24 Route C: a JIT newarr failure path may have returned
+        // NULL and the owning code may have marked OomSignal without throwing.
+        // Stop the current operation here, before any dereference of the
+        // failed allocation in a later statement.
+        if (_ctx.CurrentFlow == ControlFlow.Normal && OomSignal.IsSet())
+        {
+            _ctx.SignalOom("OSLANG OOM: allocation failure");
+        }
     }
 
     private void ExecuteIf(Lang.IfStmt stmt)

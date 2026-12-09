@@ -68,6 +68,10 @@ internal static class Program
         ClosureEqualityTests.RunAll();
 
         Console.WriteLine();
+        Console.WriteLine("=== Interpreter Array Storage Tests (freestanding Value[] store) ===");
+        InterpreterArrayStorageTests.RunAll();
+
+        Console.WriteLine();
         Console.WriteLine("=== Interpreter Runtime Behavioral Tests (R5) ===");
         RuntimeTests.RunAll();
 

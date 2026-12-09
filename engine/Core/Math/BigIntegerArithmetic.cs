@@ -16,7 +16,9 @@ internal static class BigIntegerOps
         int wordShift = shift / 64;
         int bitShift = shift % 64;
         var result = new ulong[value.Words.Length + wordShift + (bitShift > 0 ? 1 : 0)];
-        Array.Copy(value.Words, 0, result, wordShift, value.Words.Length);
+        // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+        for (int i = 0; i < value.Words.Length; i++)
+            result[wordShift + i] = value.Words[i];
 
         if (bitShift > 0)
         {
@@ -48,7 +50,9 @@ internal static class BigIntegerOps
         if (wordShift >= value.Words.Length) return BigInteger.Zero;
 
         var result = new ulong[value.Words.Length - wordShift];
-        Array.Copy(value.Words, wordShift, result, 0, result.Length);
+        // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+        for (int i = 0; i < result.Length; i++)
+            result[i] = value.Words[wordShift + i];
 
         if (bitShift > 0)
         {
@@ -211,7 +215,9 @@ internal static class BigIntegerOps
         while (i > 0 && words[i - 1] == 0) i--;
         if (i == words.Length) return words;
         var result = new ulong[i];
-        Array.Copy(words, result, i);
+        // Manual copy: System.Array.Copy is unreliable in freestanding NativeAOT.
+        for (int j = 0; j < i; j++)
+            result[j] = words[j];
         return result;
     }
 
