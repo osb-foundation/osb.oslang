@@ -112,8 +112,9 @@ internal sealed class ExpressionEvaluator
     private Value ResolveIdentifier(Lang.IdentifierExpr id)
     {
         var locals = _ctx.CurrentFrame.Locals;
-        if (locals.ContainsKey(id.Name))
-            return locals[id.Name];
+        Value localValue = locals.GetValue(id.Name, out bool localFound);
+        if (localFound)
+            return localValue;
 
         var currentObject = _ctx.CurrentFrame.ThisObject;
         if (currentObject != null)
@@ -123,8 +124,9 @@ internal sealed class ExpressionEvaluator
                 return property;
         }
 
-        if (_interpreter._globals.ContainsKey(id.Name))
-            return _interpreter._globals[id.Name];
+        Value globalValue = _interpreter._globals.GetValue(id.Name, out bool globalFound);
+        if (globalFound)
+            return globalValue;
 
         if (_functions.TryGetValue(id.Name, out var fn))
         {
@@ -464,12 +466,12 @@ internal sealed class ExpressionEvaluator
         if (target is Lang.IdentifierExpr id)
         {
             var locals = _ctx.CurrentFrame.Locals;
-            if (!locals.ContainsKey(id.Name))
+            Value current = locals.GetValue(id.Name, out bool found);
+            if (!found)
             {
                 _ctx.Throw($"Undefined variable '{id.Name}'", expr.Location);
                 return Value.NullValue;
             }
-            Value current = locals[id.Name];
 
             if (current.Kind != ValueKind.Number)
             {
