@@ -155,20 +155,40 @@ public partial class Lexer
     private static bool IsIdentifierStart(char c) => char.IsLetter(c) || c == '_';
     private static bool IsIdentifierPart(char c) => char.IsLetterOrDigit(c) || c == '_';
 
-    private Token ReadIdentifierOrKeyword(SourceLocation start)
+    private unsafe Token ReadIdentifierOrKeyword(SourceLocation start)
     {
-        var sb = new StringBuffer();
-        sb.Append(_source[_pos - 1]); // first char already consumed
+        // Short identifiers use stack allocation; long identifiers fall back to StringBuffer.
+        // No ToUpperInvariant() allocation: Keywords.TryGetKeyword uses OrdinalIgnoreCase.
+        var stackBuf = stackalloc char[64];
+        int len = 0;
+        stackBuf[len++] = _source[_pos - 1]; // first char already consumed
 
-        while (!IsAtEnd && IsIdentifierPart(Current))
+        while (!IsAtEnd && IsIdentifierPart(Current) && len < 64)
         {
-            sb.Append(Advance());
+            stackBuf[len++] = Advance();
         }
 
-        var text = sb.ToString();
-        var upper = ToUpperInvariant(text); // ASCII-only per SQ-002
+        string text;
+        if (!IsAtEnd && IsIdentifierPart(Current))
+        {
+            // Overflow: identifier longer than 64 chars — fall back to StringBuffer.
+            // No characters are silently discarded.
+            var sb = new StringBuffer(64);
+            for (int i = 0; i < len; i++) sb.Append(stackBuf[i]);
+            while (!IsAtEnd && IsIdentifierPart(Current))
+            {
+                sb.Append(Advance());
+            }
+            text = sb.ToString();
+        }
+        else
+        {
+            // Identifier fits in stack buffer (or source ended).
+            text = new string(stackBuf, len);
+        }
 
-        if (Keywords.TryGetKeyword(upper, out var keywordType))
+        // Case-insensitive keyword lookup — StringMap uses OrdinalIgnoreCase internally.
+        if (Keywords.TryGetKeyword(text, out var keywordType))
         {
             return new Token(keywordType, text, start);
         }
@@ -178,24 +198,26 @@ public partial class Lexer
         }
     }
 
-    private Token ReadNumber(SourceLocation start)
+    private unsafe Token ReadNumber(SourceLocation start)
     {
-        var sb = new StringBuffer();
-        sb.Append(_source[_pos - 1]);
+        // Short numbers use stack allocation; long numbers fall back to StringBuffer.
+        var stackBuf = stackalloc char[64];
+        int len = 0;
+        stackBuf[len++] = _source[_pos - 1];
 
         bool hasDot = false;
 
-        while (!IsAtEnd)
+        while (!IsAtEnd && len < 64)
         {
             char c = Current;
             if (char.IsDigit(c))
             {
-                sb.Append(Advance());
+                stackBuf[len++] = Advance();
             }
             else if (c == '.' && !hasDot && char.IsDigit(Peek))
             {
                 hasDot = true;
-                sb.Append(Advance());
+                stackBuf[len++] = Advance();
             }
             else
             {
@@ -203,7 +225,36 @@ public partial class Lexer
             }
         }
 
-        var text = sb.ToString();
+        string text;
+        if (!IsAtEnd && (char.IsDigit(Current) || (Current == '.' && !hasDot && char.IsDigit(Peek))))
+        {
+            // Overflow: number longer than 64 chars — fall back to StringBuffer.
+            var sb = new StringBuffer(64);
+            for (int i = 0; i < len; i++) sb.Append(stackBuf[i]);
+            while (!IsAtEnd)
+            {
+                char c = Current;
+                if (char.IsDigit(c))
+                {
+                    sb.Append(Advance());
+                }
+                else if (c == '.' && !hasDot && char.IsDigit(Peek))
+                {
+                    hasDot = true;
+                    sb.Append(Advance());
+                }
+                else
+                {
+                    break;
+                }
+            }
+            text = sb.ToString();
+        }
+        else
+        {
+            text = new string(stackBuf, len);
+        }
+
         double value = ParseDouble(text);
         return new Token(TokenType.NumberLiteral, text, start, numberValue: value);
     }
