@@ -5,7 +5,7 @@ using Osb.Engine.Core.Values;
 using Osb.Engine.Core.Heap;
 using Osb.Engine.Core.Providers;
 using Osb.Engine.Core.Host;
-#if DIAGNOSTICS || ARRAYTRACE
+#if DIAGNOSTICS || ARRAYTRACE || TEMP_TRACE
 using OsbKT;
 #endif
 
@@ -47,7 +47,7 @@ public sealed class Interpreter
     /// </summary>
     private Lang.Program? _program;
 
-#if DIAGNOSTICS || ARRAYTRACE
+#if DIAGNOSTICS || ARRAYTRACE || TEMP_TRACE
     private static void DiagPrint(string s)
     {
         if (s == null || s.Length == 0) return;
@@ -155,6 +155,9 @@ public sealed class Interpreter
 #if DIAGNOSTICS
         DiagPrint("[DIAG] Execute: start\r\n");
 #endif
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] Execute: start\r\n");
+#endif
         // Root the program AST for the lifetime of this Interpreter so that
         // MethodDecl objects referenced by HeapClass.Methods are not collected
         // by the NativeAOT GC after registration completes.
@@ -162,13 +165,22 @@ public sealed class Interpreter
 
         // Freestanding-safe indexed iteration over the program collections.
         var functions = program.Functions;
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] Execute: registering functions\r\n");
+#endif
         for (int i = 0; i < CollectionIteration.Count(functions); i++) RegisterFunction(CollectionIteration.Get(functions, i));
         var classes = program.Classes;
 #if DIAGNOSTICS
         DiagPrint("[DIAG] Execute: registering " + CollectionIteration.Count(classes).ToString() + " classes\r\n");
 #endif
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] Execute: registering classes\r\n");
+#endif
         for (int i = 0; i < CollectionIteration.Count(classes); i++) RegisterClass(CreateHeapClass(CollectionIteration.Get(classes, i)));
         var enums = program.Enums;
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] Execute: registering enums\r\n");
+#endif
         for (int i = 0; i < CollectionIteration.Count(enums); i++) RegisterEnum(CollectionIteration.Get(enums, i));
 
         // Built-in KEYCODE enum (PC key codes), used by KISS and other OSLANG programs.
@@ -194,6 +206,9 @@ public sealed class Interpreter
         keycodeMembers.Add(new Lang.EnumMemberDecl("F12", new Lang.NumberLiteralExpr(111, SourceLocation.Unknown), SourceLocation.Unknown));
         RegisterEnum(new Lang.EnumDecl("KEYCODE", keycodeMembers, SourceLocation.Unknown));
         var usings = program.Usings;
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] Execute: registering usings\r\n");
+#endif
         for (int i = 0; i < CollectionIteration.Count(usings); i++) RegisterUsing(CollectionIteration.Get(usings, i));
 
         if (!_functions.TryGetValue("MAIN", out var mainFn))
@@ -204,6 +219,9 @@ public sealed class Interpreter
 
 #if DIAGNOSTICS
         DiagPrint("[DIAG] Execute: classes registered, calling MAIN\r\n");
+#endif
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] Execute: calling MAIN\r\n");
 #endif
 
         // Reference _program to keep it alive as a GC root for the duration of
@@ -336,8 +354,19 @@ public sealed class Interpreter
 
     internal Value CallFunction(Lang.FunctionDecl fn, IReadOnlyList<Value> args, SourceLocation location)
     {
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] CallFunction: start fn=");
+        Syscall.PrintString(fn.Name);
+        Syscall.PrintString("\r\n");
+#endif
         var parameters = fn.Parameters;
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] CallFunction: got parameters\r\n");
+#endif
         var body = fn.Body;
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] CallFunction: got body\r\n");
+#endif
         int argCount = CollectionIteration.Count(args);
         int paramCount = CollectionIteration.Count(parameters);
         if (argCount != paramCount)
@@ -347,6 +376,9 @@ public sealed class Interpreter
         }
 
         var frame = new Frame(fn);
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] CallFunction: frame created\r\n");
+#endif
         for (int i = 0; i < paramCount; i++)
         {
             frame.Locals[CollectionIteration.Get(parameters, i).Name] = CollectionIteration.Get(args, i);
@@ -357,6 +389,9 @@ public sealed class Interpreter
 
         for (int si = 0; si < CollectionIteration.Count(body); si++)
         {
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] CallFunction: executing statement\r\n");
+#endif
             _statements.Execute(CollectionIteration.Get(body, si));
             if (_ctx.CurrentFlow != ControlFlow.Normal)
                 break;
@@ -377,6 +412,13 @@ public sealed class Interpreter
     {
 #if DIAGNOSTICS
         DiagPrint("[DIAG] CallMethod: " + method.Name + " instance=" + instance.ToString() + "\r\n");
+#endif
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] CallMethod enter ");
+        Syscall.PrintString(method.Name);
+        Syscall.PrintString(" alloc=");
+        Syscall.PrintString(ToHex(OsbMain.OsbNative.osb_tls_get_alloc()));
+        Syscall.PrintString("\r\n");
 #endif
         var parameters = method.Parameters;
         var body = method.Body;
@@ -411,7 +453,15 @@ public sealed class Interpreter
         _ctx.PopFrame();
         if (_ctx.CurrentFlow != ControlFlow.Exception)
             _ctx.CurrentFlow = ControlFlow.Normal;
-
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] CallMethod exit ");
+        Syscall.PrintString(method.Name);
+        Syscall.PrintString(" kind=");
+        Syscall.PrintString(retVal.Kind.ToString());
+        Syscall.PrintString(" alloc=");
+        Syscall.PrintString(ToHex(OsbMain.OsbNative.osb_tls_get_alloc()));
+        Syscall.PrintString("\r\n");
+#endif
         return retVal;
     }
 

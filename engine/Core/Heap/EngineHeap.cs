@@ -2,7 +2,7 @@ using System;
 using Osb.Engine.Core.Lang;
 using Osb.Engine.Core.Providers;
 using Osb.Engine.Core.Values;
-#if DIAGNOSTICS
+#if DIAGNOSTICS || TEMP_TRACE
 using OsbKT;
 #endif
 
@@ -36,13 +36,7 @@ public sealed class EngineHeap : IDisposable
     public int FreedCount => 0; // NativeAOT/CLR GC reclaims; EngineHeap does not sweep
     public int GcCycles => _gcCycles;
 
-#if DIAGNOSTICS
-    private static void DiagPrint(string s)
-    {
-        if (s == null || s.Length == 0) return;
-        Syscall.PrintString(s);
-    }
-
+#if TEMP_TRACE
     private static string ToHex(ulong val)
     {
         char[] chars = new char[16];
@@ -56,6 +50,14 @@ public sealed class EngineHeap : IDisposable
             pos--;
         }
         return "0x" + new string(chars, pos + 1, 15 - pos);
+    }
+#endif
+
+#if DIAGNOSTICS || TEMP_TRACE
+    private static void DiagPrint(string s)
+    {
+        if (s == null || s.Length == 0) return;
+        Syscall.PrintString(s);
     }
 
     private static void DiagPrintPtr(string prefix, object obj)
@@ -82,10 +84,22 @@ public sealed class EngineHeap : IDisposable
 
     public T Allocate<T>(Func<T> factory) where T : HeapObject
     {
-#if DIAGNOSTICS
+#if DIAGNOSTICS || TEMP_TRACE
         DiagPrint("[DIAG] EngineHeap.Allocate: entering\r\n");
 #endif
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] Heap.Allocate entering alloc=");
+        Syscall.PrintString(ToHex(OsbMain.OsbNative.osb_tls_get_alloc()));
+        Syscall.PrintString("\r\n");
+#endif
         T obj = factory();
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] Heap.Allocate result=");
+        Syscall.PrintString(obj == null ? "NULL\r\n" : "OK\r\n");
+        Syscall.PrintString("[KISS] Heap.Allocate after alloc=");
+        Syscall.PrintString(ToHex(OsbMain.OsbNative.osb_tls_get_alloc()));
+        Syscall.PrintString("\r\n");
+#endif
         if (obj == null)
         {
             throw new OutOfMemoryException("Heap allocation failed: allocator returned a null object.");

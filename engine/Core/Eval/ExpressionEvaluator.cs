@@ -3,7 +3,7 @@ using Osb.Engine.Core.Lang;
 using Osb.Engine.Core.Values;
 using Osb.Engine.Core.Heap;
 using Osb.Engine.Core.Providers;
-#if DIAGNOSTICS || ARRAYTRACE
+#if DIAGNOSTICS || ARRAYTRACE || TEMP_TRACE
 using OsbKT;
 #endif
 
@@ -14,11 +14,26 @@ namespace Osb.Engine.Core.Eval;
 /// </summary>
 internal sealed class ExpressionEvaluator
 {
-#if DIAGNOSTICS || ARRAYTRACE
+#if DIAGNOSTICS || ARRAYTRACE || TEMP_TRACE
     private static void DiagPrint(string s)
     {
         if (s == null || s.Length == 0) return;
         Syscall.PrintString(s);
+    }
+
+    private static string ToHex(ulong val)
+    {
+        char[] chars = new char[16];
+        int pos = 15;
+        if (val == 0) return "0x0";
+        while (val > 0 && pos >= 0)
+        {
+            int digit = (int)(val & 0xF);
+            chars[pos] = (char)(digit < 10 ? '0' + digit : 'A' + digit - 10);
+            val >>= 4;
+            pos--;
+        }
+        return "0x" + new string(chars, pos + 1, 15 - pos);
     }
 #endif
     private readonly Interpreter _interpreter;
@@ -287,6 +302,13 @@ internal sealed class ExpressionEvaluator
 
         if (obj.Kind == ValueKind.KeyEvent)
         {
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] MemberAccess KeyEvent obj.Kind=KeyEvent ");
+            Syscall.PrintString(expr.MemberName);
+            Syscall.PrintString(" alloc=");
+            Syscall.PrintString(ToHex(OsbMain.OsbNative.osb_tls_get_alloc()));
+            Syscall.PrintString("\r\n");
+#endif
             var evt = obj.AsKeyEvent;
             var name = expr.MemberName.ToUpperInvariant();
             if (name == "KEY") return Value.Number(evt.KeyCode);
