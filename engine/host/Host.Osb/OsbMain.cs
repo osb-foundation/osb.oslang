@@ -557,6 +557,29 @@ var lexer = new Osb.Engine.Core.Lang.Lexer(source, utf8);
 #if TEMP_TRACE
         Syscall.PrintString("[KISS] ReadSourceFile enter\r\n");
 #endif
+
+        // Determine file size first so we allocate exactly what is needed,
+        // not a fixed 64KB buffer that wastes ~118KB for typical KISS sources.
+        if (!Syscall.ResolvePath(path, out uint _ino, out ushort _mode, out ushort _uid, out ulong fileSize))
+        {
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] ResolvePath FAILED\r\n");
+#endif
+            return null;
+        }
+
+        if (fileSize == 0) return string.Empty;
+
+        // Hard cap: refuse absurdly large sources rather than OOM silently.
+        const ulong MaxSourceSize = 65536;
+        if (fileSize > MaxSourceSize)
+        {
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] Source too large\r\n");
+#endif
+            return null;
+        }
+
         int handle = Syscall.Open(path);
 #if TEMP_TRACE
         Syscall.PrintString("[KISS] Open done\r\n");
@@ -566,19 +589,23 @@ var lexer = new Osb.Engine.Core.Lang.Lexer(source, utf8);
             return null;
         }
 
-        // Read file in chunks
+        // Allocate exactly the source size (no padding, no overallocation).
+        var contentChars = new char[(int)fileSize];
+        int contentLen = 0;
         const int ChunkSize = 4096;
         var buffer = stackalloc byte[ChunkSize];
-        var contentChars = new char[65536]; // Max 64KB source
-        int contentLen = 0;
 
-        while (true)
+        while (contentLen < contentChars.Length)
         {
             int bytesRead = Syscall.Read(handle, buffer, ChunkSize);
             if (bytesRead <= 0) break;
 
+            int toCopy = bytesRead;
+            if (contentLen + toCopy > contentChars.Length)
+                toCopy = contentChars.Length - contentLen;
+
             // Narrow bytes to chars (ASCII/UTF-8)
-            for (int i = 0; i < bytesRead && contentLen < contentChars.Length - 1; i++)
+            for (int i = 0; i < toCopy; i++)
             {
                 contentChars[contentLen++] = (char)buffer[i];
             }
