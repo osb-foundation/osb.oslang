@@ -30,6 +30,7 @@
 
 using System;
 using System.Runtime.InteropServices;
+using OsbKT;
 
 namespace Osb.OSLang.Runtime
 {
@@ -164,30 +165,90 @@ namespace Osb.OSLang.Runtime
             osb_tls_set_limit(osb_tls_get_alloc() + extraBytes);
         }
 
+        // Heap boundaries mirrored from osb.kernel/Memory/Layout.cs:
+        //   HeapBase = UserTlsEnd = UserTlsBase + 8 * UserTlsStride = 0x2180000
+        //   HeapEnd  = UserTlsHeapEnd = UserLimit - 16 = 0x21FFF0
+        // These are the initial alloc_ptr and combined_limit set by
+        // Scheduler.InitTaskTls. Different repository, so duplicated here.
+        private const ulong HeapBase = 0x2180000UL;
+        private const ulong HeapEnd  = 0x21FFFF0UL;
+
+        // Non-returning OOM failure handler. Controlled Ring3 task termination,
+        // not OOM recovery. Allocation-free: no PrintString, no formatting,
+        // no logging, no exception handling, no emergency reserve.
+        private static void OomFailStop()
+        {
+            Syscall.Exit(3);
+            while (true) { }
+        }
+
         // ---- Allocation helpers (real NativeAOT MethodTable*-based ABI) ----
 
         // Bump-pointer allocation from the thread-local arena. Aligns size up to 8
-        // bytes; returns NULL on exhaustion (preserves original behavior; no GC).
+        // bytes; never returns NULL on exhaustion — enters OomFailStop instead.
         private static void* BumpAlloc(ulong size)
         {
             ulong alloc = osb_tls_get_alloc();
             ulong limit = osb_tls_get_limit();
+
+            // Allocator-state validation (before any arithmetic that could wrap)
+            if (alloc == 0 || limit == 0) OomFailStop();
+            if (alloc < HeapBase || limit > HeapEnd) OomFailStop();
+            if (alloc > limit) OomFailStop();
+            if ((alloc & 7UL) != 0 || (limit & 7UL) != 0) OomFailStop();
+
+            // Alignment overflow: size + 7
+            if (size > ulong.MaxValue - 7) OomFailStop();
             ulong aligned = (size + 7UL) & ~7UL;
-#if DIAGNOSTICS
+
+            // Addition overflow: alloc + aligned
+            if (aligned > ulong.MaxValue - alloc) OomFailStop();
+
+        #if DIAGNOSTICS || TEMP_TRACE
             DiagPrint("[DIAG] BumpAlloc: size=" + size.ToString() + " aligned=" + aligned.ToString() + " alloc=" + ToHex(alloc) + " limit=" + ToHex(limit) + " free=" + (limit - alloc).ToString() + "\r\n");
-#endif
+        #endif
+        #if TEMP_TRACE
+            Syscall.PrintString("[KISS] BumpAlloc entering size=");
+            Syscall.PrintString(ToHex(size));
+            Syscall.PrintString(" aligned=");
+            Syscall.PrintString(ToHex(aligned));
+            Syscall.PrintString(" alloc=");
+            Syscall.PrintString(ToHex(alloc));
+            Syscall.PrintString(" limit=");
+            Syscall.PrintString(ToHex(limit));
+            Syscall.PrintString("\r\n");
+        #endif
+
+            // Heap exhaustion (no overflow possible after checks above)
             if (alloc + aligned > limit)
             {
-#if DIAGNOSTICS
+        #if DIAGNOSTICS || TEMP_TRACE
                 DiagPrint("[DIAG] BumpAlloc: FAILED - out of memory\r\n");
-#endif
-                return null;
+        #endif
+        #if TEMP_TRACE
+                Syscall.PrintString("[KISS] BumpAlloc FAILED: size=");
+                Syscall.PrintString(ToHex(size));
+                Syscall.PrintString(" alloc=");
+                Syscall.PrintString(ToHex(alloc));
+                Syscall.PrintString(" limit=");
+                Syscall.PrintString(ToHex(limit));
+                Syscall.PrintString("\r\n");
+        #endif
+                OomFailStop();
             }
+
             void* obj = (void*)alloc;
             osb_tls_set_alloc(alloc + aligned);
-#if DIAGNOSTICS
+        #if DIAGNOSTICS || TEMP_TRACE
             DiagPrint("[DIAG] BumpAlloc: SUCCESS obj=" + ToHex((ulong)obj) + " new_alloc=" + ToHex(alloc + aligned) + "\r\n");
-#endif
+        #endif
+        #if TEMP_TRACE
+            Syscall.PrintString("[KISS] BumpAlloc SUCCESS obj=");
+            Syscall.PrintString(ToHex((ulong)obj));
+            Syscall.PrintString(" new_alloc=");
+            Syscall.PrintString(ToHex(alloc + aligned));
+            Syscall.PrintString("\r\n");
+        #endif
             return obj;
         }
 
@@ -232,17 +293,34 @@ namespace Osb.OSLang.Runtime
         [System.Runtime.RuntimeExport("RhpNewArrayFast")]
         public static void* RhpNewArrayFast(void* mt, int length)
         {
-#if DIAGNOSTICS
+#if DIAGNOSTICS || TEMP_TRACE
             DiagPrint("[DIAG] RhpNewArrayFast: mt=" + ToHex((ulong)mt) + " length=" + length.ToString() + "\r\n");
 #endif
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] RhpNewArrayFast entering mt=");
+            Syscall.PrintString(ToHex((ulong)mt));
+            Syscall.PrintString(" length=");
+            Syscall.PrintString(ToHex((ulong)length));
+            Syscall.PrintString(" alloc=");
+            Syscall.PrintString(ToHex(osb_tls_get_alloc()));
+            Syscall.PrintString("\r\n");
+#endif
+            if (length < 0) OomFailStop();
             byte* m = (byte*)mt;
             ulong baseSize = *(uint*)(m + 4);
             ulong compSize = *(ushort*)m;
             ulong size = baseSize + (ulong)length * compSize;
-#if DIAGNOSTICS
+#if DIAGNOSTICS || TEMP_TRACE
             DiagPrint("[DIAG] RhpNewArrayFast: baseSize=" + baseSize.ToString() + " compSize=" + compSize.ToString() + " totalSize=" + size.ToString() + "\r\n");
 #endif
             void* obj = BumpAlloc(size);
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] RhpNewArrayFast result=");
+            Syscall.PrintString(obj == null ? "NULL\r\n" : "OK\r\n");
+            Syscall.PrintString("[KISS] RhpNewArrayFast after alloc=");
+            Syscall.PrintString(ToHex(osb_tls_get_alloc()));
+            Syscall.PrintString("\r\n");
+#endif
             if (obj != null)
             {
                 *(void**)obj = mt;

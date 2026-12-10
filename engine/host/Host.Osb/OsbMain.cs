@@ -215,7 +215,7 @@ internal static unsafe class OsbMain
 {
     // Ring 3 heap = the kernel-designated process heap [UserTlsEnd, UserTlsHeapEnd)
     // (Scheduler.InitTaskTls); the former M2 region overlapped the TLS area (M3).
-    private const ulong HeapBase = 0x2108000; // UserTlsEnd
+    private const ulong HeapBase = 0x2180000UL; // UserTlsEnd (matches Layout.cs and InitTaskTls)
     private const ulong HeapLimit = 0x21FFFF0;
     private const int HeapSize = (int)(HeapLimit - HeapBase);
 
@@ -401,13 +401,47 @@ internal static unsafe class OsbMain
 
         try
         {
+#if TEMP_TRACE
+            ulong allocBeforeLexer = OsbNative.osb_tls_get_alloc();
+            Syscall.PrintString("[KISS] before lexer alloc=");
+            Syscall.PrintString(allocBeforeLexer.ToString());
+            Syscall.PrintString("\r\n");
+#endif
 var lexer = new Osb.Engine.Core.Lang.Lexer(source, utf8);
+#if TEMP_TRACE
+            ulong allocAfterLexerConstruct = OsbNative.osb_tls_get_alloc();
+            Syscall.PrintString("[KISS] after lexer construct alloc=");
+            Syscall.PrintString(allocAfterLexerConstruct.ToString());
+            Syscall.PrintString("\r\n");
+#endif
             var tokens = lexer.Tokenize();
-
+#if TEMP_TRACE
+            ulong allocAfterLexer = OsbNative.osb_tls_get_alloc();
+            Syscall.PrintString("[KISS] after lexer tokenize alloc=");
+            Syscall.PrintString(allocAfterLexer.ToString());
+            Syscall.PrintString("\r\n");
+#endif
+#if TEMP_TRACE
+            ulong allocBeforeParser = OsbNative.osb_tls_get_alloc();
+            Syscall.PrintString("[KISS] before parser alloc=");
+            Syscall.PrintString(allocBeforeParser.ToString());
+            Syscall.PrintString("\r\n");
+#endif
             var parser = new Osb.Engine.Core.Lang.Parser(tokens);
+#if TEMP_TRACE
+            ulong allocAfterParserConstruct = OsbNative.osb_tls_get_alloc();
+            Syscall.PrintString("[KISS] after parser construct alloc=");
+            Syscall.PrintString(allocAfterParserConstruct.ToString());
+            Syscall.PrintString("\r\n");
+#endif
             var program = parser.Parse();
-
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] after parser\r\n");
+#endif
             var interpreter = new Osb.Engine.Core.Eval.Interpreter(heap, host, math, time, random, utf8);
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] interpreter created\r\n");
+#endif
 #if DIAGNOSTICS
         Syscall.PrintString("[KISS] OsbMain: interpreter created\r\n");
 #endif
@@ -420,6 +454,9 @@ var lexer = new Osb.Engine.Core.Lang.Lexer(source, utf8);
         for (int p = argPos; p < argsStr.Length; p++)
             if (argsStr[p] != ' ') { argCount++; while (p < argsStr.Length && argsStr[p] != ' ') p++; }
         var argsArr = heap.AllocArray(argCount);
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] args allocated\r\n");
+#endif
         int ai = 0;
         for (int p = argPos; p < argsStr.Length && ai < argCount; p++)
         {
@@ -437,6 +474,9 @@ var lexer = new Osb.Engine.Core.Lang.Lexer(source, utf8);
                 heap.AllocString(new string(chars, len)));
         }
         interpreter.SetGlobal("ARGS", Osb.Engine.Core.Values.Value.Array(argsArr));
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] ARGS set\r\n");
+#endif
 #if DIAGNOSTICS
         Syscall.PrintString("[KISS] OsbMain: ARGS set, count=");
         Syscall.PrintString(argCount.ToString());
