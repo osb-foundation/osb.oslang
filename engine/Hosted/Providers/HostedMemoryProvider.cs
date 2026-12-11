@@ -26,9 +26,9 @@ public sealed class HostedMemoryProvider : IMemoryProvider
 
     public int RegionSize => _regionSize;
 
-    public ulong TlsAllocPtr => (ulong)_bumpPtr;
+    public ulong TlsAllocPtr => (ulong)BaseAddress + (ulong)_bumpPtr;
 
-    public ulong TlsAllocLimit => (ulong)(_regionSize + (ulong)BaseAddress);
+    public ulong TlsAllocLimit => (ulong)BaseAddress + (ulong)_regionSize;
 
     public byte[]? ManagedRegion => _region;
 

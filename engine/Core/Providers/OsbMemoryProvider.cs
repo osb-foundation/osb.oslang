@@ -64,9 +64,23 @@ public sealed class OsbMemoryProvider : IMemoryProvider
     /// </summary>
     public int RegionSize => _regionSize;
 
-    public ulong TlsAllocPtr => osb_tls_get_alloc();
+    public ulong TlsAllocPtr
+    {
+#if FREESTANDING
+        get => osb_tls_get_alloc();
+#else
+        get => (ulong)BaseAddress + (ulong)_bumpPtr;
+#endif
+    }
 
-    public ulong TlsAllocLimit => osb_tls_get_limit();
+    public ulong TlsAllocLimit
+    {
+#if FREESTANDING
+        get => osb_tls_get_limit();
+#else
+        get => (ulong)BaseAddress + (ulong)_regionSize;
+#endif
+    }
 
     /// <summary>
     /// Returns null for freestanding implementation.
@@ -152,6 +166,9 @@ public sealed class OsbMemoryProvider : IMemoryProvider
     {
         if (_disposed) throw new ObjectDisposedException(nameof(OsbMemoryProvider));
         _bumpPtr = 0;
+#if FREESTANDING
+        osb_tls_set_alloc((ulong)BaseAddress);
+#endif
     }
 
     /// <summary>

@@ -195,7 +195,7 @@ namespace Osb.OSLang.Runtime
                     tpos--;
                 }
             }
-            int src = tpos;
+            int src = tpos + 1;
             int len = 0;
             while (src <= 15)
             {
@@ -255,6 +255,18 @@ namespace Osb.OSLang.Runtime
 
         // Bump-pointer allocation from the thread-local arena. Aligns size up to 8
         // bytes; never returns NULL on exhaustion — enters OomFailStop instead.
+        //
+        // OOM BEHAVIOR CONTRACT (Route C — ILC fork):
+        //   - NativeAOT-generated allocation helpers (RhpNewFast, RhpNewArrayFast, RhNewString)
+        //     are expected to never return NULL. The generated code dereferences the result
+        //     unconditionally (e.g., stamps MethodTable at +0, length at +8).
+        //   - Therefore BumpAlloc() does NOT return NULL on heap exhaustion. Instead it calls
+        //     DiagOom() to print allocation state via allocation-free syscall, then calls
+        //     OomFailStop() which terminates the Ring 3 task with Syscall.Exit(3).
+        //   - This is a deliberate policy: controlled task termination instead of NULL
+        //     propagation into generated code. The host cannot catch or recover from this.
+        //   - If a different OOM policy is needed (e.g., NULL return with caller checks),
+        //     the ILC fork and all allocation helpers must be updated consistently.
         private static void* BumpAlloc(ulong size)
         {
             ulong alloc = osb_tls_get_alloc();
