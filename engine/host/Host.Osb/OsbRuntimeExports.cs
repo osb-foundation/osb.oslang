@@ -183,7 +183,7 @@ namespace Osb.OSLang.Runtime
             if (v == 0)
             {
                 tmp[tpos] = '0';
-                // tpos stays 15 so copy logic works uniformly
+                tpos--; // so that src = tpos + 1 = 15, copying the '0' we just wrote
             }
             else
             {
