@@ -213,10 +213,10 @@ internal sealed unsafe class FreestandingUtf8ProviderAlias : Osb.Engine.Core.Pro
 /// </summary>
 internal static unsafe class OsbMain
 {
-    // Ring 3 heap = the kernel-designated process heap [UserTlsEnd, UserTlsHeapEnd)
+    // Ring 3 heap = the kernel-designated process heap [UserTlsReservationEnd, UserTlsHeapEnd)
     // (Scheduler.InitTaskTls); the former M2 region overlapped the TLS area (M3).
-    private const ulong HeapBase = 0x2108000; // UserTlsEnd
-    private const ulong HeapLimit = 0x21FFFF0;
+    private const ulong HeapBase = 0x2180000UL; // UserTlsReservationEnd (matches Layout.cs and InitTaskTls)
+    private const ulong HeapLimit = 0x21FFFF0UL;
     private const int HeapSize = (int)(HeapLimit - HeapBase);
 
         public static void Main()

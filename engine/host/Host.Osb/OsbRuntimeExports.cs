@@ -166,12 +166,15 @@ namespace Osb.OSLang.Runtime
         }
 
         // Heap boundaries mirrored from osb.kernel/Memory/Layout.cs:
-        //   HeapBase = UserTlsEnd = UserTlsBase + 8 * UserTlsStride = 0x2180000
-        //   HeapEnd  = UserTlsHeapEnd = UserLimit - 16 = 0x21FFF0
+        //   HeapBase = UserTlsReservationEnd = UserTlsBase + 512 KiB = 0x2180000
+        //   (UserTlsSlotsEnd = UserTlsBase + 8 * UserTlsStride = 0x2108000 is the
+        //    end of the active TLS slots only; the 480 KiB between slots end and
+        //    reservation end is reserved, not heap.)
+        //   HeapEnd  = UserTlsHeapEnd = UserLimit - 16 = 0x21FFFF0
         // These are the initial alloc_ptr and combined_limit set by
         // Scheduler.InitTaskTls. Different repository, so duplicated here.
-        private const ulong HeapBase = 0x2180000UL;
-        private const ulong HeapEnd  = 0x21FFFF0UL;
+        internal const ulong HeapBase = 0x2180000UL;
+        internal const ulong HeapEnd  = 0x21FFFF0UL;
 
         // ---- Allocation-free OOM diagnostic formatter ---
         // Writes hex digits (no "0x" prefix) into buf starting at offset, returns new offset.

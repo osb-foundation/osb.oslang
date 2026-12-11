@@ -93,6 +93,25 @@ unsafe
     TestCaseOffset(0x12345678UL, 8, "12345678");
     TestCaseOffset(ulong.MaxValue, 0, "FFFFFFFFFFFFFFFF");
     TestCaseOffset(0UL, 16, "0");
+
+    // ==== Cross-repo TLS/heap boundary checks ====
+    // OsbRuntimeExports mirrors osb.kernel/Memory/Layout.cs:
+    //   HeapBase = UserTlsReservationEnd = UserTlsBase + 512 KiB = 0x2180000
+    //   HeapEnd  = UserTlsHeapEnd        = UserLimit - 16        = 0x21FFFF0
+    void Check(string name, bool ok)
+    {
+        if (ok) Console.WriteLine($"[PASS] {name}");
+        else { failures++; Console.WriteLine($"[FAIL] {name}"); }
+    }
+
+    Check("Cross: HeapBase == 0x2180000", OsbRuntimeExports.HeapBase == 0x2180000UL);
+    Check("Cross: HeapEnd == 0x21FFFF0", OsbRuntimeExports.HeapEnd == 0x21FFFF0UL);
+    Check("Cross: Heap size (HeapEnd - HeapBase) == 0x7FFF0",
+        OsbRuntimeExports.HeapEnd - OsbRuntimeExports.HeapBase == 0x7FFF0UL);
+    Check("Cross: active TLS slots end (0x2108000) < HeapBase (0x2180000)",
+        0x2108000UL < OsbRuntimeExports.HeapBase);
+    Check("Cross: reserved TLS region [0x2108000, 0x2180000) is 480 KiB",
+        OsbRuntimeExports.HeapBase - 0x2108000UL == 480UL * 1024UL);
 }
 
 return failures;
