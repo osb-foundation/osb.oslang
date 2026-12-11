@@ -60,3 +60,19 @@ objcopy -O binary "$OBJ/OSLANG.elf" "$OBJ/OSLANG.bin"
 python3 "$OSB_ROOT/osbkt/mkosbx.py" "$OBJ/OSLANG.bin" "$OUT_EXE" 0 >/dev/null
 
 echo "OK -> $OUT_EXE ($(stat -c %s "$OUT_EXE") bytes)"
+
+# Test targets
+case "${1:-}" in
+  test-format-hex)
+    echo "Running FormatU64Hex regression tests (host executable against production implementation)..."
+    # Builds the host-side C# harness that references the ACTUAL production
+    # OsbRuntimeExports.cs (not a copy) and runs TestFormatU64Hex against it.
+    # The harness returns the failure count as the process exit code, so a
+    # failed assertion propagates as a nonzero exit code from this target.
+    # DiagPrint is #if DIAGNOSTICS-gated and is a no-op in a plain Release
+    # host build; the assertions themselves always execute and are reflected
+    # in the exit code. No kernel image, no ilc, no QEMU involved.
+    dotnet build -c Release "$OSB_ROOT/osb.oslang/host/FormatU64HexTest/FormatU64HexTest.csproj" -v q -nologo >/dev/null
+    dotnet "$OSB_ROOT/osb.oslang/host/FormatU64HexTest/bin/Release/net10.0/FormatU64HexTest.dll"
+    ;;
+esac

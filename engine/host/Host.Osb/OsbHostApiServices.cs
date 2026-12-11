@@ -74,53 +74,92 @@ internal sealed unsafe partial class OsbHostApi
             Diag("[KISS] CONSOLE.GETKEY\r\n");
 #endif
 
-            // Blocking read of the next cooked byte
-            int ch = Syscall.GetChar();
-            if (ch < 0)
+            // Blocking read of the next key event via CONS_KEY GETKEY (AH=0x7E, AL=0).
+            // Replaces Syscall.GetChar() (AH=0x6E) which is non-blocking and returns
+            // immediately with -1 when the input queue is empty.
+            ulong keyEventPtr = Syscall.ConsKeyGet();
+
+            // Validate the returned pointer: the kernel returns keyEventPtr on
+            // success, or a negative error code as ulong (e.g. -2 for Ctrl+C marker,
+            // -1 for invalid pointer). A zero pointer is also treated as an error.
+            if (keyEventPtr == 0 || (long)keyEventPtr < 0)
             {
-#if DIAGNOSTICS
-                Diag("[KISS] GETKEY: no key available\r\n");
-#endif
                 return;
             }
 
+            // Read the key event from the user window (12-byte structure written by
+            // the kernel's WriteKeyEvent). Layout:
+            //   [0-1] keyCode (ushort LE) = the character/key value from PopBlocking()
+            //   [2-3] char field (ushort LE) = always 0 (kernel passes 0 as ch param)
+            //   [4] ctrl (byte) = always 0 (kernel passes 0); use ConsMods() instead
+            //   [5] alt, [6] shift, [7-9] reserved
+            byte* p = (byte*)keyEventPtr;
+            int code = p[0] | (p[1] << 8);
+            int chVal = p[2] | (p[3] << 8);
+            // byte ctrlByte = p[4]; // always 0 from kernel; use ConsMods() below
+
+            keyCode = code;
+
+            // Use keyCode for character when it is a printable ASCII value.
+            if (code >= 32 && code <= 126)
+                character = (char)code;
+            else if (chVal >= 32 && chVal <= 126)
+                character = (char)chVal;
+
+            // Modifier state from the kernel's current modifier flags.
             ctrl = Syscall.ConsMods();
 
             // ESC (0x1B) may start an ANSI escape sequence from the kernel's
-            // cooked input (arrow keys, home, end, delete, etc.).
-            if (ch == 0x1B)
+            // cooked input (arrow keys, home, end, delete, etc.). The kernel
+            // translates PS/2 extended keys into ESC [ <char> sequences pushed
+            // as individual bytes into the shared ring. Use non-blocking
+            // ConsKeyRead() (AL=1) for the subsequent bytes.
+            if (code == 0x1B || chVal == 0x1B)
             {
                 if (Syscall.ConsKeyAvailable())
                 {
-                    int ch2 = Syscall.GetChar();
-                    if (ch2 == '[' && Syscall.ConsKeyAvailable())
+                    ulong ptr2 = Syscall.ConsKeyRead();
+                    if (ptr2 != 0 && (long)ptr2 >= 0)
                     {
-                        int ch3 = Syscall.GetChar();
-                        switch (ch3)
+                        byte* p2 = (byte*)ptr2;
+                        int ch2 = p2[0] | (p2[1] << 8);
+                        if (ch2 == '[' && Syscall.ConsKeyAvailable())
                         {
-                            case (byte)'A': keyCode = 101; return; // KEYCODE.UP
-                            case (byte)'B': keyCode = 102; return; // KEYCODE.DOWN
-                            case (byte)'C': keyCode = 103; return; // KEYCODE.RIGHT
-                            case (byte)'D': keyCode = 104; return; // KEYCODE.LEFT
-                            case (byte)'H': keyCode = 105; return; // KEYCODE.HOME
-                            case (byte)'F': keyCode = 106; return; // KEYCODE.END
-                            case (byte)'3':
-                                if (Syscall.ConsKeyAvailable())
+                            ulong ptr3 = Syscall.ConsKeyRead();
+                            if (ptr3 != 0 && (long)ptr3 >= 0)
+                            {
+                                byte* p3 = (byte*)ptr3;
+                                int ch3 = p3[0] | (p3[1] << 8);
+                                switch (ch3)
                                 {
-                                    int ch4 = Syscall.GetChar();
-                                    if (ch4 == '~') keyCode = 108; // KEYCODE.DELETE
+                                    case (byte)'A': keyCode = 101; return; // KEYCODE.UP
+                                    case (byte)'B': keyCode = 102; return; // KEYCODE.DOWN
+                                    case (byte)'C': keyCode = 103; return; // KEYCODE.RIGHT
+                                    case (byte)'D': keyCode = 104; return; // KEYCODE.LEFT
+                                    case (byte)'H': keyCode = 105; return; // KEYCODE.HOME
+                                    case (byte)'F': keyCode = 106; return; // KEYCODE.END
+                                    case (byte)'3':
+                                        if (Syscall.ConsKeyAvailable())
+                                        {
+                                            ulong ptr4 = Syscall.ConsKeyRead();
+                                            if (ptr4 != 0 && (long)ptr4 >= 0)
+                                            {
+                                                byte* p4 = (byte*)ptr4;
+                                                int ch4 = p4[0] | (p4[1] << 8);
+                                                if (ch4 == '~') keyCode = 108; // KEYCODE.DELETE
+                                            }
+                                        }
+                                        return;
                                 }
-                                return;
+                            }
                         }
                     }
                 }
                 keyCode = 27; // KEYCODE.ESC
+                character = '\0';
                 return;
             }
 
-            // Regular key
-            keyCode = ch;
-            if (ch >= 32 && ch <= 126) character = (char)ch;
 #if DIAGNOSTICS
             Diag("[KISS] GETKEY: code=" + keyCode + " char=" + character + "\r\n");
 #endif

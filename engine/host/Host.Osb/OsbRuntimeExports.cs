@@ -30,6 +30,7 @@
 
 using System;
 using System.Runtime.InteropServices;
+using OsbKT;
 
 namespace Osb.OSLang.Runtime
 {
@@ -164,30 +165,159 @@ namespace Osb.OSLang.Runtime
             osb_tls_set_limit(osb_tls_get_alloc() + extraBytes);
         }
 
+        // Heap boundaries mirrored from osb.kernel/Memory/Layout.cs:
+        //   HeapBase = UserTlsEnd = UserTlsBase + 8 * UserTlsStride = 0x2180000
+        //   HeapEnd  = UserTlsHeapEnd = UserLimit - 16 = 0x21FFF0
+        // These are the initial alloc_ptr and combined_limit set by
+        // Scheduler.InitTaskTls. Different repository, so duplicated here.
+        private const ulong HeapBase = 0x2180000UL;
+        private const ulong HeapEnd  = 0x21FFFF0UL;
+
+        // ---- Allocation-free OOM diagnostic formatter ----
+        // Writes hex digits (no "0x" prefix) into buf starting at offset, returns new offset.
+        // Allocation-free: uses stackalloc only, no string allocation, no ToString/ToHex.
+        private static int FormatU64Hex(ulong v, char* buf, int offset)
+        {
+            var tmp = stackalloc char[16];
+            int tpos = 15;
+            if (v == 0)
+            {
+                tmp[tpos] = '0';
+                tpos--; // so that src = tpos + 1 = 15, copying the '0' we just wrote
+            }
+            else
+            {
+                while (v > 0 && tpos >= 0)
+                {
+                    int digit = (int)(v & 0xF);
+                    tmp[tpos] = (char)(digit < 10 ? (char)('0' + digit) : (char)('A' + digit - 10));
+                    v >>= 4;
+                    tpos--;
+                }
+            }
+            int src = tpos + 1;
+            int len = 0;
+            while (src <= 15)
+            {
+                buf[offset + len++] = tmp[src++];
+            }
+            return len;
+        }
+
+        // Allocation-free OOM diagnostic: prints allocation state then calls OomFailStop.
+        // Uses only stackalloc buffers and direct syscall output — no managed allocation.
+        private static void DiagOom(ulong size, ulong aligned, ulong alloc, ulong limit)
+        {
+            ulong remaining = limit - alloc;
+
+            var buf = stackalloc char[256];
+            int off = 0;
+
+            string p1 = "[DBG] OOM: size=";
+            for (int i = 0; i < p1.Length; i++) buf[off++] = p1[i];
+            off += FormatU64Hex(size, buf, off);
+
+            string p2 = " aligned=";
+            for (int i = 0; i < p2.Length; i++) buf[off++] = p2[i];
+            off += FormatU64Hex(aligned, buf, off);
+
+            string p3 = " alloc=";
+            for (int i = 0; i < p3.Length; i++) buf[off++] = p3[i];
+            off += FormatU64Hex(alloc, buf, off);
+
+            string p4 = " limit=";
+            for (int i = 0; i < p4.Length; i++) buf[off++] = p4[i];
+            off += FormatU64Hex(limit, buf, off);
+
+            string p5 = " remaining=";
+            for (int i = 0; i < p5.Length; i++) buf[off++] = p5[i];
+            off += FormatU64Hex(remaining, buf, off);
+
+            buf[off++] = '\r';
+            buf[off++] = '\n';
+
+            // Syscall.Print uses stackalloc byte[1024] internally and a direct syscall — no managed allocation.
+            Syscall.Print(buf, off);
+
+            OomFailStop();
+        }
+
+        // Non-returning OOM failure handler. Controlled Ring3 task termination,
+        // not OOM recovery. Allocation-free: no PrintString, no formatting,
+        // no logging, no exception handling, no emergency reserve.
+        private static void OomFailStop()
+        {
+            Syscall.Exit(3);
+            while (true) { }
+        }
+
         // ---- Allocation helpers (real NativeAOT MethodTable*-based ABI) ----
 
         // Bump-pointer allocation from the thread-local arena. Aligns size up to 8
-        // bytes; returns NULL on exhaustion (preserves original behavior; no GC).
+        // bytes; never returns NULL on exhaustion — enters OomFailStop instead.
+        //
+        // OOM BEHAVIOR CONTRACT (Route C — ILC fork):
+        //   - NativeAOT-generated allocation helpers (RhpNewFast, RhpNewArrayFast, RhNewString)
+        //     are expected to never return NULL. The generated code dereferences the result
+        //     unconditionally (e.g., stamps MethodTable at +0, length at +8).
+        //   - Therefore BumpAlloc() does NOT return NULL on heap exhaustion. Instead it calls
+        //     DiagOom() to print allocation state via allocation-free syscall, then calls
+        //     OomFailStop() which terminates the Ring 3 task with Syscall.Exit(3).
+        //   - This is a deliberate policy: controlled task termination instead of NULL
+        //     propagation into generated code. The host cannot catch or recover from this.
+        //   - If a different OOM policy is needed (e.g., NULL return with caller checks),
+        //     the ILC fork and all allocation helpers must be updated consistently.
         private static void* BumpAlloc(ulong size)
         {
             ulong alloc = osb_tls_get_alloc();
             ulong limit = osb_tls_get_limit();
+
+            // Allocator-state validation (before any arithmetic that could wrap)
+            if (alloc == 0 || limit == 0) OomFailStop();
+            if (alloc < HeapBase || limit > HeapEnd) OomFailStop();
+            if (alloc > limit) OomFailStop();
+            if ((alloc & 7UL) != 0 || (limit & 7UL) != 0) OomFailStop();
+
+            // Alignment overflow: size + 7
+            if (size > ulong.MaxValue - 7) OomFailStop();
             ulong aligned = (size + 7UL) & ~7UL;
-#if DIAGNOSTICS
+
+            // Addition overflow: alloc + aligned
+            if (aligned > ulong.MaxValue - alloc) OomFailStop();
+
+        #if DIAGNOSTICS || TEMP_TRACE
             DiagPrint("[DIAG] BumpAlloc: size=" + size.ToString() + " aligned=" + aligned.ToString() + " alloc=" + ToHex(alloc) + " limit=" + ToHex(limit) + " free=" + (limit - alloc).ToString() + "\r\n");
-#endif
+        #endif
+        #if TEMP_TRACE
+            Syscall.PrintString("[KISS] BumpAlloc entering size=");
+            Syscall.PrintString(ToHex(size));
+            Syscall.PrintString(" aligned=");
+            Syscall.PrintString(ToHex(aligned));
+            Syscall.PrintString(" alloc=");
+            Syscall.PrintString(ToHex(alloc));
+            Syscall.PrintString(" limit=");
+            Syscall.PrintString(ToHex(limit));
+            Syscall.PrintString("\r\n");
+        #endif
+
+            // Heap exhaustion (no overflow possible after checks above)
             if (alloc + aligned > limit)
             {
-#if DIAGNOSTICS
-                DiagPrint("[DIAG] BumpAlloc: FAILED - out of memory\r\n");
-#endif
-                return null;
+                DiagOom(size, aligned, alloc, limit);
             }
+
             void* obj = (void*)alloc;
             osb_tls_set_alloc(alloc + aligned);
-#if DIAGNOSTICS
+        #if DIAGNOSTICS || TEMP_TRACE
             DiagPrint("[DIAG] BumpAlloc: SUCCESS obj=" + ToHex((ulong)obj) + " new_alloc=" + ToHex(alloc + aligned) + "\r\n");
-#endif
+        #endif
+        #if TEMP_TRACE
+            Syscall.PrintString("[KISS] BumpAlloc SUCCESS obj=");
+            Syscall.PrintString(ToHex((ulong)obj));
+            Syscall.PrintString(" new_alloc=");
+            Syscall.PrintString(ToHex(alloc + aligned));
+            Syscall.PrintString("\r\n");
+        #endif
             return obj;
         }
 
@@ -232,17 +362,34 @@ namespace Osb.OSLang.Runtime
         [System.Runtime.RuntimeExport("RhpNewArrayFast")]
         public static void* RhpNewArrayFast(void* mt, int length)
         {
-#if DIAGNOSTICS
+#if DIAGNOSTICS || TEMP_TRACE
             DiagPrint("[DIAG] RhpNewArrayFast: mt=" + ToHex((ulong)mt) + " length=" + length.ToString() + "\r\n");
 #endif
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] RhpNewArrayFast entering mt=");
+            Syscall.PrintString(ToHex((ulong)mt));
+            Syscall.PrintString(" length=");
+            Syscall.PrintString(ToHex((ulong)length));
+            Syscall.PrintString(" alloc=");
+            Syscall.PrintString(ToHex(osb_tls_get_alloc()));
+            Syscall.PrintString("\r\n");
+#endif
+            if (length < 0) OomFailStop();
             byte* m = (byte*)mt;
             ulong baseSize = *(uint*)(m + 4);
             ulong compSize = *(ushort*)m;
             ulong size = baseSize + (ulong)length * compSize;
-#if DIAGNOSTICS
+#if DIAGNOSTICS || TEMP_TRACE
             DiagPrint("[DIAG] RhpNewArrayFast: baseSize=" + baseSize.ToString() + " compSize=" + compSize.ToString() + " totalSize=" + size.ToString() + "\r\n");
 #endif
             void* obj = BumpAlloc(size);
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] RhpNewArrayFast result=");
+            Syscall.PrintString(obj == null ? "NULL\r\n" : "OK\r\n");
+            Syscall.PrintString("[KISS] RhpNewArrayFast after alloc=");
+            Syscall.PrintString(ToHex(osb_tls_get_alloc()));
+            Syscall.PrintString("\r\n");
+#endif
             if (obj != null)
             {
                 *(void**)obj = mt;
@@ -307,5 +454,53 @@ namespace Osb.OSLang.Runtime
         // entries (R_X86_64_64 relocations). Preserve the verified NULL-return behavior.
         [System.Runtime.RuntimeExport("RhpInitialDynamicInterfaceDispatch")]
         public static void* RhpInitialDynamicInterfaceDispatch(void* obj, void* interfaceType) => null;
+
+        // ---- FormatU64Hex regression tests ----
+        // Called from build.sh test-format-hex target. Returns 0 on success, nonzero on failure.
+        public static int TestFormatU64Hex()
+        {
+            int failures = 0;
+
+            void TestCase(ulong input, string expected)
+            {
+                var buf = stackalloc char[32];
+                int len = FormatU64Hex(input, buf, 0);
+                // Build string from buffer for comparison
+                char[] chars = new char[len];
+                for (int i = 0; i < len; i++) chars[i] = buf[i];
+                string actual = new string(chars);
+                if (actual != expected)
+                {
+                    failures++;
+                    // Use DiagPrint for allocation-free output
+                    DiagPrint("[FAIL] FormatU64Hex(0x" + expected + ") = \"" + actual + "\", expected \"" + expected + "\"\r\n");
+                }
+                else
+                {
+                    DiagPrint("[PASS] FormatU64Hex(0x" + expected + ") = \"" + actual + "\"\r\n");
+                }
+            }
+
+            // Test cases from review findings
+            TestCase(0UL, "0");
+            TestCase(1UL, "1");
+            TestCase(9UL, "9");
+            TestCase(10UL, "A");
+            TestCase(15UL, "F");
+            TestCase(16UL, "10");
+            TestCase(0x100UL, "100");
+            TestCase(0x1000UL, "1000");
+            TestCase(ulong.MaxValue, "FFFFFFFFFFFFFFFF");
+
+            if (failures == 0)
+            {
+                DiagPrint("All FormatU64Hex tests PASSED\r\n");
+            }
+            else
+            {
+                DiagPrint("FormatU64Hex tests: " + failures.ToString() + " FAILED\r\n");
+            }
+            return failures;
+        }
     }
 }

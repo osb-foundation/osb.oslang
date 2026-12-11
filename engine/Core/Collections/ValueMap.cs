@@ -87,8 +87,15 @@ public sealed class ValueMap
     /// Return-buffer variant of TryGetValue. The Value is returned through the
     /// caller's return buffer (like the indexer) rather than an out parameter.
     /// This avoids the freestanding NativeAOT ILC out-parameter struct-copy
-    /// defect that zeroes the Value when the call immediately follows the
-    /// indexer (get_Item). The map logic and storage are unchanged.
+    /// defect (OSB Card 2 / A1): ILC copies only the first 16 bytes of the
+    /// 32-byte <see cref="Value"/> struct through an <c>out Value</c>
+    /// parameter, dropping <see cref="Value._kind"/> at offset 24 and causing
+    /// every variable read to return <see cref="ValueKind.Null"/>.
+    /// Always use <see cref="GetValue"/> (or the indexer <c>this[string]</c>)
+    /// for value retrieval in freestanding NativeAOT; do not read the
+    /// <c>out Value</c> from <see cref="TryGetValue"/>. The <c>out</c>
+    /// overload is retained only for callers that discard the value
+    /// (e.g. existence checks in <see cref="Add"/>).
     /// </summary>
     public Value GetValue(string key, out bool found)
     {

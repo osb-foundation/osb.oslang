@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>FormatU64HexTest</AssemblyName>
+    <RootNamespace>FormatU64HexTest</RootNamespace>
+  </PropertyGroup>
+
+  <!-- Include the actual production OsbRuntimeExports.cs (not a copy) so the
+       test exercises the real FormatU64Hex implementation.
+       Program.cs and Stubs/RuntimeExportAttribute.cs are auto-included by the SDK. -->
+  <ItemGroup>
+    <Compile Include="../../engine/host/Host.Osb/OsbRuntimeExports.cs" />
+    <Compile Include="../../../osbkt/Syscall.cs" />
+    <Compile Include="../../../osbkt/Syscall.Raw.cs" />
+  </ItemGroup>
+
+</Project>

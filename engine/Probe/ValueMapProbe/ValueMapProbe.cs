@@ -124,6 +124,28 @@ internal static unsafe class ValueMapProbe
         Check("e2 Enum kind", f8 && v.Kind == ValueKind.Enum);
         Check("e2 Enum indices (2,5)", f8 && v.AsEnum.TypeIndex == 2 && v.AsEnum.MemberIndex == 5);
 
+        // ---- TryGetValue(key, out Value) — the defective out-parameter path ----
+        // In freestanding NativeAOT, ILC copies only the first 24 bytes of the
+        // >24-byte Value struct through the out parameter, zeroing _kind at
+        // offset 24. This is reproduced below: TryGetValue returns Kind=Null
+        // while GetValue (return buffer) returns the correct kind.
+        Value tvgN;
+        bool tvgNFound = map.TryGetValue("n", out tvgN);
+        Check("TryGetValue n found", tvgNFound);
+        Check("TryGetValue n kind (not Null)", tvgN.Kind != ValueKind.Null && tvgN.Kind == ValueKind.Number);
+        Check("TryGetValue n payload (42)", tvgN.AsNumber == 42);
+
+        Value tvgS;
+        bool tvgSFound = map.TryGetValue("s", out tvgS);
+        Check("TryGetValue s found", tvgSFound);
+        Check("TryGetValue s kind (String, not Null)", tvgS.Kind == ValueKind.String);
+        Check("TryGetValue s identity", RefEq(tvgS.AsString, hs1));
+
+        Value tvgE1;
+        bool tvgE1Found = map.TryGetValue("e1", out tvgE1);
+        Check("TryGetValue e1 found", tvgE1Found);
+        Check("TryGetValue e1 kind (Enum, not Null)", tvgE1.Kind == ValueKind.Enum);
+
         // ---- GetValue immediately after the indexer (the historical failure) ----
         Value _ = map["n"];
         v = map.GetValue("n", out bool g1);

@@ -123,10 +123,12 @@ internal static class Keywords
 
     /// <summary>
     /// Attempts to look up a keyword. Uses ASCII-only case-insensitive comparison (SQ-002).
+    /// The underlying StringMap uses OrdinalIgnoreCase, so raw (mixed-case) text
+    /// can be passed directly — no per-identifier ToUpperInvariant allocation needed.
     /// </summary>
-    public static bool TryGetKeyword(string upperText, out TokenType type)
+    public static bool TryGetKeyword(string text, out TokenType type)
     {
-        var result = Map.TryGetValue(upperText, out ushort value);
+        var result = Map.TryGetValue(text, out ushort value);
         type = (TokenType)value;
         return result;
     }

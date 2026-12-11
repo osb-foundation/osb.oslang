@@ -1,5 +1,8 @@
 using System;
 using System.Runtime.InteropServices;
+#if TEMP_TRACE
+using OsbKT;
+#endif
 
 namespace Osb.Engine.Core.Providers;
 
@@ -15,6 +18,7 @@ public sealed class OsbMemoryProvider : IMemoryProvider
     // provided by OsbRuntimeExports (osb_tls_raw.S). They do not exist in the
     // host (BCL) build, so all TLS access is confined to FREESTANDING.
     [DllImport("osbnative")] private static extern ulong osb_tls_get_alloc();
+    [DllImport("osbnative")] private static extern ulong osb_tls_get_limit();
     [DllImport("osbnative")] private static extern void osb_tls_set_alloc(ulong v);
 #endif
     private readonly int _regionSize;
@@ -60,6 +64,24 @@ public sealed class OsbMemoryProvider : IMemoryProvider
     /// </summary>
     public int RegionSize => _regionSize;
 
+    public ulong TlsAllocPtr
+    {
+#if FREESTANDING
+        get => osb_tls_get_alloc();
+#else
+        get => (ulong)BaseAddress + (ulong)_bumpPtr;
+#endif
+    }
+
+    public ulong TlsAllocLimit
+    {
+#if FREESTANDING
+        get => osb_tls_get_limit();
+#else
+        get => (ulong)BaseAddress + (ulong)_regionSize;
+#endif
+    }
+
     /// <summary>
     /// Returns null for freestanding implementation.
     /// </summary>
@@ -91,8 +113,24 @@ public sealed class OsbMemoryProvider : IMemoryProvider
         int alignedPtr = (current + alignment - 1) & ~(alignment - 1);
         int newPtr = alignedPtr + sizeBytes;
 
+#if TEMP_TRACE
+        ulong allocBefore = osb_tls_get_alloc();
+        Syscall.PrintString("[KISS] Heap.Alloc before=");
+        Syscall.PrintString(ToHex(allocBefore));
+        Syscall.PrintString(" size=");
+        Syscall.PrintString(sizeBytes.ToString());
+        Syscall.PrintString("\r\n");
+#endif
+
         if (newPtr > _regionSize)
         {
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] Heap.Alloc FAILED: OOM at size=");
+            Syscall.PrintString(sizeBytes.ToString());
+            Syscall.PrintString(" alloc=");
+            Syscall.PrintString(ToHex(allocBefore));
+            Syscall.PrintString("\r\n");
+#endif
             return IntPtr.Zero; // Out of memory
         }
 
@@ -100,6 +138,13 @@ public sealed class OsbMemoryProvider : IMemoryProvider
         _bumpPtr = newPtr;
 #if FREESTANDING
         osb_tls_set_alloc(baseAddr + (ulong)newPtr);
+#endif
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] Heap.Alloc after=");
+        Syscall.PrintString(ToHex(osb_tls_get_alloc()));
+        Syscall.PrintString(" result=");
+        Syscall.PrintString(ToHex((ulong)result));
+        Syscall.PrintString("\r\n");
 #endif
         return result;
     }
@@ -121,6 +166,9 @@ public sealed class OsbMemoryProvider : IMemoryProvider
     {
         if (_disposed) throw new ObjectDisposedException(nameof(OsbMemoryProvider));
         _bumpPtr = 0;
+#if FREESTANDING
+        osb_tls_set_alloc((ulong)BaseAddress);
+#endif
     }
 
     /// <summary>
@@ -147,4 +195,21 @@ public sealed class OsbMemoryProvider : IMemoryProvider
     /// Gets the number of MEMGROW frames currently tracked for this process.
     /// </summary>
     public int MemGrowFrames => _memGrowFrames;
+
+#if TEMP_TRACE
+    private static string ToHex(ulong val)
+    {
+        char[] chars = new char[16];
+        int pos = 15;
+        if (val == 0) return "0x0";
+        while (val > 0 && pos >= 0)
+        {
+            int digit = (int)(val & 0xF);
+            chars[pos] = (char)(digit < 10 ? '0' + digit : 'A' + digit - 10);
+            val >>= 4;
+            pos--;
+        }
+        return "0x" + new string(chars, pos + 1, 15 - pos);
+    }
+#endif
 }

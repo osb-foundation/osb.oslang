@@ -215,7 +215,7 @@ internal static unsafe class OsbMain
 {
     // Ring 3 heap = the kernel-designated process heap [UserTlsEnd, UserTlsHeapEnd)
     // (Scheduler.InitTaskTls); the former M2 region overlapped the TLS area (M3).
-    private const ulong HeapBase = 0x2108000; // UserTlsEnd
+    private const ulong HeapBase = 0x2180000UL; // UserTlsEnd (matches Layout.cs and InitTaskTls)
     private const ulong HeapLimit = 0x21FFFF0;
     private const int HeapSize = (int)(HeapLimit - HeapBase);
 
@@ -401,13 +401,47 @@ internal static unsafe class OsbMain
 
         try
         {
+#if TEMP_TRACE
+            ulong allocBeforeLexer = OsbNative.osb_tls_get_alloc();
+            Syscall.PrintString("[KISS] before lexer alloc=");
+            Syscall.PrintString(allocBeforeLexer.ToString());
+            Syscall.PrintString("\r\n");
+#endif
 var lexer = new Osb.Engine.Core.Lang.Lexer(source, utf8);
+#if TEMP_TRACE
+            ulong allocAfterLexerConstruct = OsbNative.osb_tls_get_alloc();
+            Syscall.PrintString("[KISS] after lexer construct alloc=");
+            Syscall.PrintString(allocAfterLexerConstruct.ToString());
+            Syscall.PrintString("\r\n");
+#endif
             var tokens = lexer.Tokenize();
-
+#if TEMP_TRACE
+            ulong allocAfterLexer = OsbNative.osb_tls_get_alloc();
+            Syscall.PrintString("[KISS] after lexer tokenize alloc=");
+            Syscall.PrintString(allocAfterLexer.ToString());
+            Syscall.PrintString("\r\n");
+#endif
+#if TEMP_TRACE
+            ulong allocBeforeParser = OsbNative.osb_tls_get_alloc();
+            Syscall.PrintString("[KISS] before parser alloc=");
+            Syscall.PrintString(allocBeforeParser.ToString());
+            Syscall.PrintString("\r\n");
+#endif
             var parser = new Osb.Engine.Core.Lang.Parser(tokens);
+#if TEMP_TRACE
+            ulong allocAfterParserConstruct = OsbNative.osb_tls_get_alloc();
+            Syscall.PrintString("[KISS] after parser construct alloc=");
+            Syscall.PrintString(allocAfterParserConstruct.ToString());
+            Syscall.PrintString("\r\n");
+#endif
             var program = parser.Parse();
-
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] after parser\r\n");
+#endif
             var interpreter = new Osb.Engine.Core.Eval.Interpreter(heap, host, math, time, random, utf8);
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] interpreter created\r\n");
+#endif
 #if DIAGNOSTICS
         Syscall.PrintString("[KISS] OsbMain: interpreter created\r\n");
 #endif
@@ -420,6 +454,9 @@ var lexer = new Osb.Engine.Core.Lang.Lexer(source, utf8);
         for (int p = argPos; p < argsStr.Length; p++)
             if (argsStr[p] != ' ') { argCount++; while (p < argsStr.Length && argsStr[p] != ' ') p++; }
         var argsArr = heap.AllocArray(argCount);
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] args allocated\r\n");
+#endif
         int ai = 0;
         for (int p = argPos; p < argsStr.Length && ai < argCount; p++)
         {
@@ -437,6 +474,9 @@ var lexer = new Osb.Engine.Core.Lang.Lexer(source, utf8);
                 heap.AllocString(new string(chars, len)));
         }
         interpreter.SetGlobal("ARGS", Osb.Engine.Core.Values.Value.Array(argsArr));
+#if TEMP_TRACE
+        Syscall.PrintString("[KISS] ARGS set\r\n");
+#endif
 #if DIAGNOSTICS
         Syscall.PrintString("[KISS] OsbMain: ARGS set, count=");
         Syscall.PrintString(argCount.ToString());
@@ -517,6 +557,29 @@ var lexer = new Osb.Engine.Core.Lang.Lexer(source, utf8);
 #if TEMP_TRACE
         Syscall.PrintString("[KISS] ReadSourceFile enter\r\n");
 #endif
+
+        // Determine file size first so we allocate exactly what is needed,
+        // not a fixed 64KB buffer that wastes ~118KB for typical KISS sources.
+        if (!Syscall.ResolvePath(path, out uint _ino, out ushort _mode, out ushort _uid, out ulong fileSize))
+        {
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] ResolvePath FAILED\r\n");
+#endif
+            return null;
+        }
+
+        if (fileSize == 0) return string.Empty;
+
+        // Hard cap: refuse absurdly large sources rather than OOM silently.
+        const ulong MaxSourceSize = 65536;
+        if (fileSize > MaxSourceSize)
+        {
+#if TEMP_TRACE
+            Syscall.PrintString("[KISS] Source too large\r\n");
+#endif
+            return null;
+        }
+
         int handle = Syscall.Open(path);
 #if TEMP_TRACE
         Syscall.PrintString("[KISS] Open done\r\n");
@@ -526,19 +589,23 @@ var lexer = new Osb.Engine.Core.Lang.Lexer(source, utf8);
             return null;
         }
 
-        // Read file in chunks
+        // Allocate exactly the source size (no padding, no overallocation).
+        var contentChars = new char[(int)fileSize];
+        int contentLen = 0;
         const int ChunkSize = 4096;
         var buffer = stackalloc byte[ChunkSize];
-        var contentChars = new char[65536]; // Max 64KB source
-        int contentLen = 0;
 
-        while (true)
+        while (contentLen < contentChars.Length)
         {
             int bytesRead = Syscall.Read(handle, buffer, ChunkSize);
             if (bytesRead <= 0) break;
 
+            int toCopy = bytesRead;
+            if (contentLen + toCopy > contentChars.Length)
+                toCopy = contentChars.Length - contentLen;
+
             // Narrow bytes to chars (ASCII/UTF-8)
-            for (int i = 0; i < bytesRead && contentLen < contentChars.Length - 1; i++)
+            for (int i = 0; i < toCopy; i++)
             {
                 contentChars[contentLen++] = (char)buffer[i];
             }
