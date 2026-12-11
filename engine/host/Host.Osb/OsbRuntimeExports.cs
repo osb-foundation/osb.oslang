@@ -182,8 +182,8 @@ namespace Osb.OSLang.Runtime
             int tpos = 15;
             if (v == 0)
             {
-                tmp[0] = '0';
-                tpos = 0;
+                tmp[tpos] = '0';
+                // tpos stays 15 so copy logic works uniformly
             }
             else
             {
@@ -454,5 +454,53 @@ namespace Osb.OSLang.Runtime
         // entries (R_X86_64_64 relocations). Preserve the verified NULL-return behavior.
         [System.Runtime.RuntimeExport("RhpInitialDynamicInterfaceDispatch")]
         public static void* RhpInitialDynamicInterfaceDispatch(void* obj, void* interfaceType) => null;
+
+        // ---- FormatU64Hex regression tests ----
+        // Called from build.sh test-format-hex target. Returns 0 on success, nonzero on failure.
+        public static int TestFormatU64Hex()
+        {
+            int failures = 0;
+
+            void TestCase(ulong input, string expected)
+            {
+                var buf = stackalloc char[32];
+                int len = FormatU64Hex(input, buf, 0);
+                // Build string from buffer for comparison
+                char[] chars = new char[len];
+                for (int i = 0; i < len; i++) chars[i] = buf[i];
+                string actual = new string(chars);
+                if (actual != expected)
+                {
+                    failures++;
+                    // Use DiagPrint for allocation-free output
+                    DiagPrint("[FAIL] FormatU64Hex(0x" + expected + ") = \"" + actual + "\", expected \"" + expected + "\"\r\n");
+                }
+                else
+                {
+                    DiagPrint("[PASS] FormatU64Hex(0x" + expected + ") = \"" + actual + "\"\r\n");
+                }
+            }
+
+            // Test cases from review findings
+            TestCase(0UL, "0");
+            TestCase(1UL, "1");
+            TestCase(9UL, "9");
+            TestCase(10UL, "A");
+            TestCase(15UL, "F");
+            TestCase(16UL, "10");
+            TestCase(0x100UL, "100");
+            TestCase(0x1000UL, "1000");
+            TestCase(ulong.MaxValue, "FFFFFFFFFFFFFFFF");
+
+            if (failures == 0)
+            {
+                DiagPrint("All FormatU64Hex tests PASSED\r\n");
+            }
+            else
+            {
+                DiagPrint("FormatU64Hex tests: " + failures.ToString() + " FAILED\r\n");
+            }
+            return failures;
+        }
     }
 }

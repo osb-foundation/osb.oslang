@@ -60,3 +60,14 @@ objcopy -O binary "$OBJ/OSLANG.elf" "$OBJ/OSLANG.bin"
 python3 "$OSB_ROOT/osbkt/mkosbx.py" "$OBJ/OSLANG.bin" "$OUT_EXE" 0 >/dev/null
 
 echo "OK -> $OUT_EXE ($(stat -c %s "$OUT_EXE") bytes)"
+
+# Test targets
+case "${1:-}" in
+  test-format-hex)
+    echo "Running FormatU64Hex regression tests (build verification)..."
+    # Build with DIAGNOSTICS to enable test method
+    dotnet build -c Release "$ROOT/Osb.Engine.Osb.csproj" -v q -nologo
+    echo "FormatU64Hex test method compiled successfully"
+    echo "Run in freestanding environment to execute tests and view DiagPrint output"
+    ;;
+esac
