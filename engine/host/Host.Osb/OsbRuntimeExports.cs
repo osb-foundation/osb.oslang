@@ -30,6 +30,7 @@
 
 using System;
 using System.Runtime.InteropServices;
+using OsbKT;
 
 namespace Osb.OSLang.Runtime
 {
@@ -164,25 +165,124 @@ namespace Osb.OSLang.Runtime
             osb_tls_set_limit(osb_tls_get_alloc() + extraBytes);
         }
 
+        // Heap boundaries mirrored from osb.kernel/Memory/Layout.cs:
+        //   HeapBase = UserTlsEnd = UserTlsBase + 8 * UserTlsStride = 0x2180000
+        //   HeapEnd  = UserTlsHeapEnd = UserLimit - 16 = 0x21FFF0
+        // These are the initial alloc_ptr and combined_limit set by
+        // Scheduler.InitTaskTls. Different repository, so duplicated here.
+        private const ulong HeapBase = 0x2180000UL;
+        private const ulong HeapEnd  = 0x21FFFF0UL;
+
+        // ---- Allocation-free OOM diagnostic formatter ---
+        // Writes hex digits (no "0x" prefix) into buf starting at offset, returns new offset.
+        // Allocation-free: uses stackalloc only, no string allocation, no ToString/ToHex.
+        internal static int FormatU64Hex(ulong v, char* buf, int offset)
+        {
+            var tmp = stackalloc char[16];
+            int tpos = 15;
+            if (v == 0)
+            {
+                tmp[tpos] = '0';
+                tpos--; // so that src = tpos + 1 = 15, copying the '0' we just wrote
+            }
+            else
+            {
+                while (v > 0 && tpos >= 0)
+                {
+                    int digit = (int)(v & 0xF);
+                    tmp[tpos] = (char)(digit < 10 ? (char)('0' + digit) : (char)('A' + digit - 10));
+                    v >>= 4;
+                    tpos--;
+                }
+            }
+            int src = tpos + 1;
+            int len = 0;
+            while (src <= 15)
+            {
+                buf[offset + len++] = tmp[src++];
+            }
+            return len;
+        }
+
+        // Allocation-free OOM diagnostic: prints allocation state then calls OomFailStop.
+        // Uses only stackalloc buffers and direct syscall output — no managed allocation.
+        private static void DiagOom(ulong size, ulong aligned, ulong alloc, ulong limit)
+        {
+            ulong remaining = limit - alloc;
+
+            var buf = stackalloc char[256];
+            int off = 0;
+
+            string p1 = "[DBG] OOM: size=";
+            for (int i = 0; i < p1.Length; i++) buf[off++] = p1[i];
+            off += FormatU64Hex(size, buf, off);
+
+            string p2 = " aligned=";
+            for (int i = 0; i < p2.Length; i++) buf[off++] = p2[i];
+            off += FormatU64Hex(aligned, buf, off);
+
+            string p3 = " alloc=";
+            for (int i = 0; i < p3.Length; i++) buf[off++] = p3[i];
+            off += FormatU64Hex(alloc, buf, off);
+
+            string p4 = " limit=";
+            for (int i = 0; i < p4.Length; i++) buf[off++] = p4[i];
+            off += FormatU64Hex(limit, buf, off);
+
+            string p5 = " remaining=";
+            for (int i = 0; i < p5.Length; i++) buf[off++] = p5[i];
+            off += FormatU64Hex(remaining, buf, off);
+
+            buf[off++] = '\r';
+            buf[off++] = '\n';
+
+            // Syscall.Print uses stackalloc byte[1024] internally and a direct syscall — no managed allocation.
+            Syscall.Print(buf, off);
+
+            OomFailStop();
+        }
+
+        // Non-returning OOM failure handler. Controlled Ring3 task termination,
+        // not OOM recovery. Allocation-free: no PrintString, no formatting,
+        // no logging, no exception handling, no emergency reserve.
+        private static void OomFailStop()
+        {
+            Syscall.Exit(3);
+            while (true) { }
+        }
+
         // ---- Allocation helpers (real NativeAOT MethodTable*-based ABI) ----
 
         // Bump-pointer allocation from the thread-local arena. Aligns size up to 8
-        // bytes; returns NULL on exhaustion (preserves original behavior; no GC).
+        // bytes; never returns NULL on exhaustion — enters OomFailStop instead.
         private static void* BumpAlloc(ulong size)
         {
             ulong alloc = osb_tls_get_alloc();
             ulong limit = osb_tls_get_limit();
+
+            // Allocator-state validation (before any arithmetic that could wrap)
+            if (alloc == 0 || limit == 0) OomFailStop();
+            if (alloc < HeapBase || limit > HeapEnd) OomFailStop();
+            if (alloc > limit) OomFailStop();
+            if ((alloc & 7UL) != 0 || (limit & 7UL) != 0) OomFailStop();
+
+            // Alignment overflow: size + 7
+            if (size > ulong.MaxValue - 7) OomFailStop();
             ulong aligned = (size + 7UL) & ~7UL;
+
+            // Addition overflow: alloc + aligned
+            if (aligned > ulong.MaxValue - alloc) OomFailStop();
+
 #if DIAGNOSTICS
             DiagPrint("[DIAG] BumpAlloc: size=" + size.ToString() + " aligned=" + aligned.ToString() + " alloc=" + ToHex(alloc) + " limit=" + ToHex(limit) + " free=" + (limit - alloc).ToString() + "\r\n");
 #endif
+
+            // Heap exhaustion (no overflow possible after checks above)
             if (alloc + aligned > limit)
             {
-#if DIAGNOSTICS
-                DiagPrint("[DIAG] BumpAlloc: FAILED - out of memory\r\n");
-#endif
-                return null;
+                DiagOom(size, aligned, alloc, limit);
             }
+
             void* obj = (void*)alloc;
             osb_tls_set_alloc(alloc + aligned);
 #if DIAGNOSTICS

@@ -16,10 +16,28 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$ROOT/../../.." && pwd)"
 OSB_ROOT="$(cd "$ROOT/../../../.." && pwd)"
 OBJ="${TMPDIR:-/tmp}/osb1410-oslang"
 OUT_EXE="$ROOT/OSLANG.EXE"
 DLL="$ROOT/bin/Release/net10.0/OSLANG.dll"
+
+# Test targets are handled before any freestanding build step — and before
+# the ILC availability check — so that `test-format-hex` builds and runs only
+# the host-side regression harness. It does not require ILC, NativeAOT, or
+# any freestanding build dependency.
+# The test project lives in the repository containing this script, resolved
+# via REPO_ROOT (the directory holding the script, four levels up from
+# engine/host/Host.Osb). It must not resolve to a hardcoded sibling such as
+# osb.oslang, which would compile a different repository's sources.
+case "${1:-}" in
+  test-format-hex)
+    echo "Running FormatU64Hex regression tests (host executable against production implementation)..."
+    dotnet build -c Release "$REPO_ROOT/host/FormatU64HexTest/FormatU64HexTest.csproj" -v q -nologo >/dev/null || { echo "ERROR: FormatU64HexTest build failed" >&2; exit 1; }
+    dotnet "$REPO_ROOT/host/FormatU64HexTest/bin/Release/net10.0/FormatU64HexTest.dll"
+    exit $?
+    ;;
+esac
 
 ILC="$(ls -1d "$HOME"/.nuget/packages/runtime.linux-x64.microsoft.dotnet.ilcompiler/10.0.11/tools/ilc 2>/dev/null | tail -n1)"
 if [[ -z "$ILC" || ! -x "$ILC" ]]; then
