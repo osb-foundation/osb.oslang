@@ -18,6 +18,7 @@ public sealed class OsbMemoryProvider : IMemoryProvider
     // provided by OsbRuntimeExports (osb_tls_raw.S). They do not exist in the
     // host (BCL) build, so all TLS access is confined to FREESTANDING.
     [DllImport("osbnative")] private static extern ulong osb_tls_get_alloc();
+    [DllImport("osbnative")] private static extern ulong osb_tls_get_limit();
     [DllImport("osbnative")] private static extern void osb_tls_set_alloc(ulong v);
 #endif
     private readonly int _regionSize;
@@ -62,6 +63,10 @@ public sealed class OsbMemoryProvider : IMemoryProvider
     /// Total size of the memory region in bytes.
     /// </summary>
     public int RegionSize => _regionSize;
+
+    public ulong TlsAllocPtr => osb_tls_get_alloc();
+
+    public ulong TlsAllocLimit => osb_tls_get_limit();
 
     /// <summary>
     /// Returns null for freestanding implementation.

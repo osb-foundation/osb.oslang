@@ -20,6 +20,18 @@ public interface IMemoryProvider : IDisposable
     int RegionSize { get; }
 
     /// <summary>
+    /// Current TLS allocation pointer (authoritative heap state for NativeAOT bump allocator).
+    /// For freestanding: value of osb_tls_get_alloc(). For hosted: current bump pointer.
+    /// </summary>
+    ulong TlsAllocPtr { get; }
+
+    /// <summary>
+    /// TLS allocation limit (heap upper bound).
+    /// For freestanding: value of osb_tls_get_limit(). For hosted: region base + region size.
+    /// </summary>
+    ulong TlsAllocLimit { get; }
+
+    /// <summary>
     /// Gets the managed byte[] backing the region (hosted only).
     /// Returns null for freestanding implementations.
     /// </summary>

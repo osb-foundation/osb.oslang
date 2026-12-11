@@ -29,9 +29,9 @@ public sealed class EngineHeap : IDisposable
         _bumpPtr = 0;
     }
 
-    public int UsedBytes => _bumpPtr;
+    public int UsedBytes => (int)(_memoryProvider.TlsAllocPtr - (ulong)_memoryProvider.BaseAddress);
     public int CapacityBytes => _regionSize;
-    public int FreeBytes => _regionSize - _bumpPtr;
+    public int FreeBytes => (int)(_memoryProvider.TlsAllocLimit - _memoryProvider.TlsAllocPtr);
     public int AllocCount => _allocCount;
     public int FreedCount => 0; // NativeAOT/CLR GC reclaims; EngineHeap does not sweep
     public int GcCycles => _gcCycles;
